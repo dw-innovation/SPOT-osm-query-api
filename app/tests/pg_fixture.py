@@ -51,6 +51,11 @@ FEATURES = [
     # buildings with heights
     ("way", 401, {"building": "yes", "height": "12"}, square(7.0140, 50.0030)),
     ("way", 402, {"building": "yes", "height": "25"}, square(7.0160, 50.0030)),
+    # heights with units, as OSM allows them: 10 m, 40 ft (12.19 m), 8'6" (2.59 m); and none
+    ("way", 403, {"building": "yes", "height": "10 m"}, square(7.0140, 50.0040)),
+    ("way", 404, {"building": "yes", "height": "40 ft"}, square(7.0150, 50.0040)),
+    ("way", 405, {"building": "yes", "height": "8'6\""}, square(7.0160, 50.0040)),
+    ("way", 406, {"building": "yes"}, square(7.0170, 50.0040)),
     # a park with a playground inside, and a playground outside it
     ("way", 501, {"leisure": "park", "name": "Invented Park"},
      "POLYGON((7.002 50.002, 7.004 50.002, 7.004 50.004, 7.002 50.004, 7.002 50.002))"),

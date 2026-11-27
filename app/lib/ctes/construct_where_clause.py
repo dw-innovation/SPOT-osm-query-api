@@ -1,7 +1,7 @@
 import re
 from psycopg2 import sql
 
-from ..utils import filter_value
+from ..utils import LENGTH_KEYS, filter_value, is_any
 from .construct_search_area import construct_search_area_filter
 
 def construct_cte_where_clause(filters):
@@ -49,6 +49,53 @@ def sanitize_for_regex(value):
     return value
 
 
+# A number with an optional decimal comma, as a tag holds it.
+TAG_NUMBER = "-?[0-9]+(?:[.,][0-9]+)?"
+
+# How a length tag (height, width, length) is read in metres: a number with or without "m", or
+# with "km", "ft"/"'" or feet and inches (6'5"), the forms the OSM wiki lists. Anything else
+# gives NULL, which never matches.
+LENGTH_TAG_UNITS = [
+    ("m|meters?|metres?", 1, "~*"),
+    ("km|kilometers?|kilometres?", 1000, "~*"),
+    ("ft|feet|foot|'", 0.3048, "~*"),
+]
+
+# Two lengths are equal when they differ by less than a millimetre (10 ft = 3.048 m).
+LENGTH_TOLERANCE = 0.001
+
+
+def length_tag_sql(key):
+    """The tag's value in metres, as SQL (NULL when the tag holds no length)."""
+    tag = sql.SQL("(tags->>{key})").format(key=sql.Literal(key))
+    number = sql.SQL("replace(substring({tag} from {pattern}), ',', '.')::float").format(
+        tag=tag, pattern=sql.Literal(TAG_NUMBER)
+    )
+    branches = [
+        sql.SQL("WHEN {tag} {match} {pattern} THEN {number} * {factor}").format(
+            tag=tag,
+            match=sql.SQL(match),
+            pattern=sql.Literal(f"^[[:space:]]*{TAG_NUMBER}[[:space:]]*({units})" + ("?" if factor == 1 else "")
+                                + "[[:space:]]*$"),
+            number=number,
+            factor=sql.Literal(factor),
+        )
+        for units, factor, match in LENGTH_TAG_UNITS
+    ]
+    branches.append(
+        sql.SQL(
+            "WHEN {tag} ~ {pattern} THEN substring({tag} from {feet})::float * 0.3048"
+            " + substring({tag} from {inches})::float * 0.0254"
+        ).format(
+            tag=tag,
+            pattern=sql.Literal("^[[:space:]]*[0-9]+'[[:space:]]*[0-9]+([.][0-9]+)?\"[[:space:]]*$"),
+            feet=sql.Literal("^[[:space:]]*([0-9]+)"),
+            inches=sql.Literal("'[[:space:]]*([0-9]+(?:[.][0-9]+)?)\""),
+        )
+    )
+    return sql.SQL("(CASE {branches} END)").format(branches=sql.SQL(" ").join(branches))
+
+
 def construct_filter(filter):
     """
     Recursively constructs a SQL condition from a filter dictionary.
@@ -68,7 +115,9 @@ def construct_filter(filter):
     Notes:
         - Converts distance units for numeric comparisons involving tags like "height"
           (`filter_value`, which raises SpotQueryError for a value it cannot convert).
-        - Translates `***any***` value to `tags ? key` (tag presence).
+        - Translates `***any***` value to `tags ? key` (tag presence), before any conversion.
+        - A length key (height, width, length) with "=" or "~" compares the tag's value in
+          metres (`length_tag_sql`) with the value in metres, within a millimetre.
         - Regex values are sanitized before being embedded in the query.
         - Supports numeric filtering with type casting.
     """
@@ -86,8 +135,17 @@ def construct_filter(filter):
     operator = filter.get("operator", "operator")
     value = filter_value(filter)
 
-    if value == "***any***":
+    if is_any(value):
         return sql.SQL("tags ? {key}").format(key=sql.Literal(key))
+
+    if key in LENGTH_KEYS and operator in ("=", "~"):
+        # a length equals the value in metres, whatever unit the tag uses: "=" used to compare
+        # the text ("10" with "10.0", never equal) and "~" the digits ("2" matched 20 and 120)
+        return sql.SQL("COALESCE(ABS({measured} - {value}) < {tolerance}, FALSE)").format(
+            measured=length_tag_sql(key),
+            value=sql.Literal(float(value)),
+            tolerance=sql.Literal(LENGTH_TOLERANCE),
+        )
 
     if operator == "~":
         value = sanitize_for_regex(value)

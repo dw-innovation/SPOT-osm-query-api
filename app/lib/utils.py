@@ -137,6 +137,9 @@ _QUANTITY = re.compile(
 )
 
 
+_FEET_INCHES = re.compile(r"\s*(?P<feet>\d+)\s*['\u2032]\s*(?P<inches>\d+(?:\.\d+)?)\s*[\"\u2033]\s*")
+
+
 def _read_number(text: str):
     """The number in "1,5", "1,100", "1.000,5", "12,345,678" or ".5", else None.
 
@@ -194,7 +197,7 @@ def _split_quantity(value, code: str, what: str):
 
 
 def parse_length(value, allow_negative: bool = False) -> float:
-    """A length in metres, from a value such as "1,5 km", "2 kilometres", "50 feet", "25'" or 100.
+    """A length in metres, from a value such as "1,5 km", "2 kilometres", "50 feet", "6'5\"" or 100.
 
     The whole value must be a number and, optionally, a unit of `LENGTH_UNITS` (no unit is
     metres; case, a space before the unit and a trailing "." do not matter).
@@ -211,6 +214,9 @@ def parse_length(value, allow_negative: bool = False) -> float:
         SpotQueryError: "invalidDistance" (a ValueError) with the reason: not a number and a
             unit, a unit this API does not know, a travel time, or a negative distance.
     """
+    feet_inches = _FEET_INCHES.fullmatch(value) if isinstance(value, str) else None
+    if feet_inches:
+        return round(float(feet_inches.group("feet")) * 0.3048 + float(feet_inches.group("inches")) * 0.0254, 6)
     number, unit = _split_quantity(value, "invalidDistance", "a distance: a number and a unit such as m, km, ft or mi")
     unit = unit.rstrip(".") if unit not in ("'", '"') else unit
     if unit and unit not in LENGTH_UNITS:
@@ -239,12 +245,22 @@ def distance_to_meters(distance_str) -> str:
 # Keys whose values are lengths: their values are converted to metres before they are compared.
 LENGTH_KEYS = ("height", "width", "length")
 
+# The value that means "the key is present, whatever its value".
+ANY_VALUE = "***any***"
+
+
+def is_any(value) -> bool:
+    """True for the value that tests only whether the key is present."""
+    return value == ANY_VALUE
+
 
 def filter_value(filter):
     """The value a tag test compares with, as the SQL gets it.
 
-    Values of length keys, and every value compared with "<" or ">", are converted to metres;
-    other values are used as written.
+    `***any***` stays as it is, whatever the key: it tests only that the key is present (it
+    used to go through the unit conversion first, so "buildings with a height" was refused).
+    Values of length keys are lengths in metres, for every operator; every other value compared
+    with "<" or ">" is converted to metres too; other values are used as written.
 
     Args:
         filter (dict): A leaf filter with "key", "operator" and "value".
@@ -259,7 +275,13 @@ def filter_value(filter):
     operator = filter.get("operator", "operator")
     value = filter.get("value", "value")
 
-    if key in LENGTH_KEYS or operator in [">", "<"]:
+    if is_any(value):
+        return value
+
+    if key in LENGTH_KEYS:
+        return str(parse_length(value, allow_negative=True))
+
+    if operator in [">", "<"]:
         return distance_to_meters(value)
 
     return value
