@@ -437,6 +437,28 @@ def unwrap_area_feature(spot_query):
     return spot_query
 
 
+def response_area(spot_query):
+    """The `area` of a /run-spot-query answer.
+
+    `RESPONSE_AREA=full` (the default) echoes the area as the query was read, the outline
+    included: the frontend draws the search area from it. `summary` answers only its type, its
+    name, its centre and its bounds, since the client sent the outline itself and a detailed
+    one can be most of the answer (QA21); the frontend has to draw its own outline first.
+    """
+    area = getattr(g, "area", None)
+    if area is None or os.getenv("RESPONSE_AREA", "full").strip().lower() != "summary":
+        return area
+    summary = {"type": area.get("type"), "center": area.get("center")}
+    name = ((spot_query or {}).get("area") or {}).get("value")
+    if name:
+        summary["value"] = name
+    if area.get("type") == "bbox":
+        summary["bbox"] = area.get("bbox")
+    elif area.get("geometry"):
+        summary["bbox"] = list(shape(json.loads(area["geometry"])).bounds)
+    return summary
+
+
 def set_area(data: str) -> None:
     """Parse the incoming area spec (bbox or polygon) and populate `g.area` & `g.utm`.
 

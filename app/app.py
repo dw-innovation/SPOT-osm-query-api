@@ -18,6 +18,7 @@ from lib.utils import (
     check_area_surface,
     validate_spot_query,
     clean_spot_query,
+    response_area,
     unwrap_area_feature,
     check_area_resolved,
 )
@@ -412,7 +413,7 @@ def run_spot_query_route():
 
         distinct_set_names = list({result["set_name"] for result in results})
         set_name_counts = dict(Counter(result["set_name"] for result in results))
-        area_value = getattr(g, "area", None)
+        area_value = response_area(data)
 
         response = {
             "results": geojson,
