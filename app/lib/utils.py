@@ -397,9 +397,11 @@ def get_spots(results):
 def validate_spot_query(spot_query):
     """Validate the graph specification for a Spot query.
 
-    Ensures the presence and uniqueness of nodes, well-formed edges (no self‑loops,
-    no duplicates or inverted duplicates), and that each node has at least one valid
-    filter (directly or nested in `and`/`or`).
+    Runs after the schema check (`lib.imr_schema`), and checks what the schema cannot: nodes
+    present and unique, well-formed edges (no self-loops, no duplicates or inverted duplicates),
+    and each node with at least one filter (directly or nested in `and`/`or`). Each check
+    reads only what the checks before it guarantee, so a malformed query is a ValueError,
+    never a TypeError or KeyError (a 500).
 
     Args:
         spot_query (dict): Must include:
@@ -408,28 +410,32 @@ def validate_spot_query(spot_query):
 
     Raises:
         ValueError: With one of these codes (string):
-            - "missingFilterInNode"
             - "missingNodes"
+            - "missingNodeIdOrName"
+            - "missingFilterInNode"
             - "duplicateNodeIds"
             - "duplicateNodeNames"
-            - "duplicateOrInvertedEdge"
             - "missingEdgeSourceOrTarget"
             - "selfReferencingEdge"
             - "edgeSourceOrTargetNotInNodes"
+            - "duplicateOrInvertedEdge"
     """
+    if not isinstance(spot_query, dict):
+        raise ValueError("missingNodes")
+
     edges, nodes = spot_query.get("edges"), spot_query.get("nodes")
 
-    for node in nodes:
-        filters = node.get("filters")
-        if not validate_has_filter(filters):
-            raise ValueError(f"missingFilterInNode")
-
-    if nodes is None:
+    if not isinstance(nodes, list) or not all(isinstance(node, dict) for node in nodes):
         raise ValueError("missingNodes")
+
+    for node in nodes:
+        if node.get("id") is None or not node.get("name"):
+            raise ValueError("missingNodeIdOrName")
+        if not validate_has_filter(node.get("filters")):
+            raise ValueError("missingFilterInNode")
 
     node_ids = {node["id"] for node in nodes}
     node_names = {node["name"] for node in nodes}
-    seen_edges = set()
 
     if len(node_ids) != len(nodes):
         raise ValueError("duplicateNodeIds")
@@ -437,17 +443,9 @@ def validate_spot_query(spot_query):
     if len(node_names) != len(nodes):
         raise ValueError("duplicateNodeNames")
 
-    if edges is None:
-        return
-
-    for edge in edges:
+    seen_edges = set()
+    for edge in edges or []:
         source, target = edge.get("source"), edge.get("target")
-
-        edge_tuple = (min(source, target), max(source, target))
-        if edge_tuple in seen_edges:
-            raise ValueError("duplicateOrInvertedEdge")
-
-        seen_edges.add(edge_tuple)
 
         if None in [source, target]:
             raise ValueError("missingEdgeSourceOrTarget")
@@ -457,6 +455,12 @@ def validate_spot_query(spot_query):
 
         if not {source, target}.issubset(node_ids):
             raise ValueError("edgeSourceOrTargetNotInNodes")
+
+        edge_tuple = (min(source, target), max(source, target))
+        if edge_tuple in seen_edges:
+            raise ValueError("duplicateOrInvertedEdge")
+
+        seen_edges.add(edge_tuple)
 
 
 def validate_has_filter(filter_nodes):
