@@ -104,11 +104,16 @@ A relation's `value` and a cluster's `maxDistance` are read by one parser (`pars
 ### Tag values
 
 - `***any***` tests only that the key is present, whatever the key (also height, width, length).
-- Length keys (`height`, `width`, `length`): the value is a length (read as above, negative
-  allowed) and the tag's value is read in metres too (a number with or without `m`, or with `km`,
-  `ft`/`'`, or feet and inches like `8'6"`; anything else never matches). `=` and `~` match when
-  the two differ by less than a millimetre, so `height = 10` finds the tags `10`, `10 m` and
-  `32.8084 ft`.
+- Length keys (`height`, `width`, `length`, `min_height`, `roof:height`, `est_height`, `ele`):
+  the value is a length (read as above, negative allowed) and the tag's value is read in metres
+  too (a number with or without `m`, or with `km`, `ft`/`'`, or feet and inches like `8'6"`;
+  anything else never matches). `=` and `~` match when the two differ by less than a
+  millimetre, so `height = 10` finds the tags `10`, `10 m` and `32.8084 ft`; `<` and `>`
+  compare the lengths.
+- `<` and `>` on any other key compare plain numbers (`-1`, `2,5`, `1,000`); a value with a unit
+  (`population > 1m`) is refused with `invalidNumber`, a tag that is not a plain number never
+  matches.
+- Otherwise `=` compares the text and `~` the letters and digits, in any case.
 
 ### Errors
 

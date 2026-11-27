@@ -52,7 +52,7 @@ def sanitize_for_regex(value):
 # A number with an optional decimal comma, as a tag holds it.
 TAG_NUMBER = "-?[0-9]+(?:[.,][0-9]+)?"
 
-# How a length tag (height, width, length) is read in metres: a number with or without "m", or
+# How a length tag (height, width, length, ele, ...) is read in metres: a number with or without "m", or
 # with "km", "ft"/"'" or feet and inches (6'5"), the forms the OSM wiki lists. Anything else
 # gives NULL, which never matches.
 LENGTH_TAG_UNITS = [
@@ -96,6 +96,14 @@ def length_tag_sql(key):
     return sql.SQL("(CASE {branches} END)").format(branches=sql.SQL(" ").join(branches))
 
 
+def number_tag_sql(key):
+    """The tag's value as a number, as SQL (NULL unless the tag is a plain number like -1 or 2,5)."""
+    tag = sql.SQL("(tags->>{key})").format(key=sql.Literal(key))
+    return sql.SQL(
+        "(CASE WHEN {tag} ~ {pattern} THEN replace(trim({tag}), ',', '.')::float END)"
+    ).format(tag=tag, pattern=sql.Literal(f"^[[:space:]]*{TAG_NUMBER}[[:space:]]*$"))
+
+
 def construct_filter(filter):
     """
     Recursively constructs a SQL condition from a filter dictionary.
@@ -118,6 +126,8 @@ def construct_filter(filter):
         - Translates `***any***` value to `tags ? key` (tag presence), before any conversion.
         - A length key (height, width, length) with "=" or "~" compares the tag's value in
           metres (`length_tag_sql`) with the value in metres, within a millimetre.
+        - "<" and ">" compare the tag in metres for a length key, as a plain number
+          (`number_tag_sql`) for any other key; a tag that cannot be read never matches.
         - Regex values are sanitized before being embedded in the query.
         - Supports numeric filtering with type casting.
     """
@@ -157,18 +167,13 @@ def construct_filter(filter):
         )
 
     elif operator in [">", "<"]:
-        sql_template = sql.SQL(
-            """
-            CASE 
-                WHEN tags->> {key} ~ '^[0-9]+(\\.[0-9]+)?$'
-                THEN CAST(tags->> {key} AS FLOAT) {operator} {value}
-                ELSE FALSE 
-            END
-            """
-        ).format(
-            key=sql.Literal(key),
+        # a length key compares in metres, whatever unit the tag uses; any other key compares
+        # plain numbers. Before, a tag with a unit ("30 m") or a sign ("-1") never matched.
+        measured = length_tag_sql(key) if key in LENGTH_KEYS else number_tag_sql(key)
+        sql_template = sql.SQL("COALESCE({measured} {operator} {value}, FALSE)").format(
+            measured=measured,
             operator=sql.SQL(operator),
-            value=sql.Literal(value)
+            value=sql.Literal(float(value)),
         )
 
     else:

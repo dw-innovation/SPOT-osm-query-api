@@ -242,11 +242,26 @@ def distance_to_meters(distance_str) -> str:
     return str(parse_length(distance_str))
 
 
-# Keys whose values are lengths: their values are converted to metres before they are compared.
-LENGTH_KEYS = ("height", "width", "length")
+# Keys whose values are lengths: their values are converted to metres before they are compared
+# (the same keys as the end-to-end benchmark's reference queries).
+LENGTH_KEYS = ("height", "width", "length", "min_height", "roof:height", "est_height", "ele")
 
 # The value that means "the key is present, whatever its value".
 ANY_VALUE = "***any***"
+
+
+def parse_number(value) -> float:
+    """A plain number, from a value such as "10", "-1", "2,5" or "1,000,000".
+
+    Raises:
+        SpotQueryError: "invalidNumber" if the value is not a number alone ("1m", "50 km/h").
+    """
+    number, unit = _split_quantity(value, "invalidNumber", "a number")
+    if unit:
+        raise SpotQueryError(
+            "invalidNumber", f"'{value}' is not a number: only lengths (height, width, ...) take a unit"
+        )
+    return number
 
 
 def is_any(value) -> bool:
@@ -259,8 +274,9 @@ def filter_value(filter):
 
     `***any***` stays as it is, whatever the key: it tests only that the key is present (it
     used to go through the unit conversion first, so "buildings with a height" was refused).
-    Values of length keys are lengths in metres, for every operator; every other value compared
-    with "<" or ">" is converted to metres too; other values are used as written.
+    Values of length keys are lengths in metres, for every operator, and may be negative (an
+    elevation); every other value compared with "<" or ">" is a plain number (it used to be
+    read as a length too, so a population of "1m" was 1); other values are used as written.
 
     Args:
         filter (dict): A leaf filter with "key", "operator" and "value".
@@ -269,7 +285,8 @@ def filter_value(filter):
         str: The value to compare with.
 
     Raises:
-        SpotQueryError: "invalidDistance" if a value that has to be converted cannot be.
+        SpotQueryError: "invalidDistance" for a length key whose value is not a length,
+            "invalidNumber" for a "<"/">" value of another key that is not a number.
     """
     key = filter.get("key", "key")
     operator = filter.get("operator", "operator")
@@ -282,7 +299,7 @@ def filter_value(filter):
         return str(parse_length(value, allow_negative=True))
 
     if operator in [">", "<"]:
-        return distance_to_meters(value)
+        return str(parse_number(value))
 
     return value
 
@@ -587,11 +604,12 @@ def check_values(spot_query):
 
     The same conversions the builder uses (`distance_to_meters`, `filter_value`), so
     /validate-spot-query rejects what /run-spot-query could not run: a distance or cluster
-    spacing without a known unit ("5 minutes", "about 200 m", "-5 m"), and a length or a
-    "<"/">" value that is not a number with a unit.
+    spacing without a known unit ("5 minutes", "about 200 m", "-5 m"), a length that is not a
+    number with a unit, and a "<"/">" value of another key that is not a number.
 
     Raises:
-        SpotQueryError: "invalidDistance", saying which node or relation holds the value.
+        SpotQueryError: "invalidDistance" or "invalidNumber", saying which node or relation
+            holds the value.
     """
     names = {node.get("id"): node.get("name") for node in spot_query.get("nodes") or []}
 

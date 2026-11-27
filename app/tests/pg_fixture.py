@@ -56,6 +56,12 @@ FEATURES = [
     ("way", 404, {"building": "yes", "height": "40 ft"}, square(7.0150, 50.0040)),
     ("way", 405, {"building": "yes", "height": "8'6\""}, square(7.0160, 50.0040)),
     ("way", 406, {"building": "yes"}, square(7.0170, 50.0040)),
+    # a road in a tunnel (layer -1) and one on a bridge (layer 1); a town with a population
+    ("way", 701, {"highway": "service", "tunnel": "yes", "layer": "-1"},
+     "LINESTRING(7.0010 50.0090, 7.0030 50.0090)"),
+    ("way", 702, {"highway": "service", "bridge": "yes", "layer": "1"},
+     "LINESTRING(7.0010 50.0095, 7.0030 50.0095)"),
+    ("node", 801, {"place": "town", "population": "25000"}, "POINT(7.0190 50.0010)"),
     # a park with a playground inside, and a playground outside it
     ("way", 501, {"leisure": "park", "name": "Invented Park"},
      "POLYGON((7.002 50.002, 7.004 50.002, 7.004 50.004, 7.002 50.004, 7.002 50.002))"),
