@@ -66,16 +66,21 @@ def contains_text_sql(key, value):
     of becoming an empty pattern that every tag contains.
     """
     text = str(value)
+    as_written = sql.SQL("COALESCE(strpos(lower(tags->>{key}), lower({value})) > 0, FALSE)").format(
+        key=sql.Literal(key), value=sql.Literal(text)
+    )
     if not sanitize_for_regex(text):
-        return sql.SQL("COALESCE(strpos(lower(tags->>{key}), lower({value})) > 0, FALSE)").format(
-            key=sql.Literal(key), value=sql.Literal(text)
-        )
+        return as_written
     # both sides cleaned by the same SQL class, so a letter PostgreSQL and Python classify
-    # differently (a combining mark) is dropped or kept on both
+    # differently (a combining mark) is dropped or kept on both; a value PostgreSQL cleans to
+    # nothing ("½", which Python counts as a digit) is looked for as written, never as ''
+    cleaned = sql.SQL("lower(regexp_replace({value}, {ignored}, '', 'g'))").format(
+        value=sql.Literal(text), ignored=sql.Literal(IGNORED_IN_NAMES_SQL)
+    )
     return sql.SQL(
-        "COALESCE(strpos(lower(regexp_replace(tags->>{key}, {ignored}, '', 'g')),"
-        " lower(regexp_replace({value}, {ignored}, '', 'g'))) > 0, FALSE)"
-    ).format(key=sql.Literal(key), ignored=sql.Literal(IGNORED_IN_NAMES_SQL), value=sql.Literal(text))
+        "(CASE WHEN {cleaned} = '' THEN {as_written} ELSE"
+        " COALESCE(strpos(lower(regexp_replace(tags->>{key}, {ignored}, '', 'g')), {cleaned}) > 0, FALSE) END)"
+    ).format(cleaned=cleaned, as_written=as_written, key=sql.Literal(key), ignored=sql.Literal(IGNORED_IN_NAMES_SQL))
 
 
 # A number with an optional decimal comma, as a tag holds it.

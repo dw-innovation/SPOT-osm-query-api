@@ -52,3 +52,15 @@ def test_db_a_value_without_letters_is_looked_for_as_written(db_client):
 def test_db_a_value_is_not_a_regular_expression(db_client):
     assert found(run(db_client, named(".*"))) == {}
     assert run(db_client, named("Café (")).status_code == 200
+
+
+@pytest.mark.parametrize("value, tag, expected", [
+    ("½", "Hof ½", True),
+    ("½", "Hof", False),      # PostgreSQL's [:alnum:] drops "½", which Python keeps: the value
+    ("²", "Hof", False),      # became an empty pattern that every tag of the key contains
+    ("Café", "Le Café", True),
+])
+def test_db_contains_never_becomes_an_empty_pattern(evaluate_tag_condition, value, tag, expected):
+    from lib.ctes.construct_where_clause import contains_text_sql
+
+    assert evaluate_tag_condition(contains_text_sql("name", value), tag) is expected
