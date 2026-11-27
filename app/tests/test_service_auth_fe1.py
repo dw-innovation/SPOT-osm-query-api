@@ -46,6 +46,17 @@ def test_bad_tokens_are_a_401(closed):
     assert closed.post("/validate-spot-query", json=BODY, headers=old).status_code == 401
 
 
+def test_a_signature_with_a_non_ascii_character_is_a_401_not_a_500(closed):
+    # Headers are read as latin-1: a byte like 0xE9 in the signature made compare_digest raise
+    # TypeError, a 500 whose traceback can hold the secret (M6 review).
+    for token in ("eyJhbGciOiJIUzI1NiJ9.e30.\u00e9", service_auth.mint(SECRET)[:-1] + "\u00e9"):
+        with pytest.raises(service_auth.ServiceTokenError):
+            service_auth.verify(token, SECRET)
+    answer = closed.post("/validate-spot-query", json=BODY,
+                         headers={"Authorization": b"Bearer eyJhbGciOiJIUzI1NiJ9.e30.\xe9".decode("latin-1")})
+    assert answer.status_code == 401
+
+
 def test_service_and_monitor_tokens_get_through(closed):
     for scope in ("service", "monitor"):
         answer = closed.post("/validate-spot-query", json=BODY, headers=bearer(scope=scope))
