@@ -17,10 +17,20 @@ def get_max_nodes_per_set():
 
 # Name of the CTE holding the rows that take part in a relation, and aliases
 # used around it. Node CTEs are named after the numeric node id and aliased
-# with the node name, so these are prefixed to stay clear of both.
+# n0, n1, ... by their place in the query (`node_aliases`), so these stay clear of both.
 MATCHED_CTE = "__matched"
 MATCHED_ALIAS = "__m"
 MATCHED_ROW_ALIAS = "__row"
+
+
+def node_aliases(nodes):
+    """The SQL alias of each node: n0, n1, ... in the order of the nodes.
+
+    Node names used to be the aliases: a node named "__m" or "__row" clashed with the aliases
+    below, and PostgreSQL cuts identifiers at 63 bytes, so two long names with the same start
+    were one table. The names stay what the result calls each set.
+    """
+    return {node["id"]: f"n{index}" for index, node in enumerate(nodes)}
 
 
 def edge_distance(edge, id_to_name):
@@ -38,13 +48,15 @@ def edge_distance(edge, id_to_name):
         )
 
 
-def construct_edge_condition(edge, id_to_name):
+def construct_edge_condition(edge, id_to_name, id_to_alias=None):
     """Build the SQL join condition for one edge of the graph.
 
     Args:
       edge (dict): `{"source": <node_id>, "target": <node_id>, "type": ...}`,
         plus `"value"` (e.g. "50m", "0.2km") when the type is "distance".
-      id_to_name (dict): Maps node ids to node names, which are the SQL aliases.
+      id_to_name (dict): Maps node ids to node names (for error messages).
+      id_to_alias (dict): Maps node ids to their SQL aliases (`node_aliases`); the names
+        when not given.
 
     Returns:
       psycopg2.sql.Composed: `ST_DWithin(...)` for a "distance" edge, `ST_Covers(source,
@@ -57,8 +69,9 @@ def construct_edge_condition(edge, id_to_name):
       ValueError: If the edge has an unknown type.
       SpotQueryError: If a distance edge's value is not a distance.
     """
-    source_alias = sql.Identifier(id_to_name[edge["source"]])
-    target_alias = sql.Identifier(id_to_name[edge["target"]])
+    aliases = id_to_alias or id_to_name
+    source_alias = sql.Identifier(aliases[edge["source"]])
+    target_alias = sql.Identifier(aliases[edge["target"]])
 
     if edge["type"] == "distance":
         # Geometries are already projected to UTM, so ST_DWithin measures
@@ -81,7 +94,7 @@ def construct_edge_condition(edge, id_to_name):
     raise ValueError("unknownEdgeType")
 
 
-def order_joins(nodes, edges, id_to_name):
+def order_joins(nodes, edges, id_to_name, id_to_alias=None):
     """Group the nodes connected by edges and put each group in a joinable order.
 
     Each group is a connected component of the graph. Within a group every node
@@ -104,7 +117,7 @@ def order_joins(nodes, edges, id_to_name):
         if edge["source"] == edge["target"]:
             raise ValueError("selfReferencingEdge")
 
-        condition = construct_edge_condition(edge, id_to_name)
+        condition = construct_edge_condition(edge, id_to_name, id_to_alias)
         neighbours[edge["source"]].append((edge["target"], condition))
         neighbours[edge["target"]].append((edge["source"], condition))
 
@@ -148,7 +161,7 @@ def order_joins(nodes, edges, id_to_name):
     return groups
 
 
-def construct_matched_query(group, id_to_name):
+def construct_matched_query(group, id_to_name, id_to_alias):
     """Build the query that joins one group of related nodes.
 
     The join runs once and emits, for every combination of rows that satisfies
@@ -159,7 +172,8 @@ def construct_matched_query(group, id_to_name):
     Args:
       group (list[tuple]): `(node_id, conditions)` in join order, as returned by
         `order_joins`.
-      id_to_name (dict): Maps node ids to node names.
+      id_to_name (dict): Maps node ids to node names (the set names).
+      id_to_alias (dict): Maps node ids to their SQL aliases.
 
     Returns:
       psycopg2.sql.Composed: A `SELECT DISTINCT set_name, osm_ids ...` query.
@@ -167,13 +181,13 @@ def construct_matched_query(group, id_to_name):
     first_id, _ = group[0]
     from_clause = sql.SQL("{id} {alias}").format(
         id=sql.Identifier(str(first_id)),
-        alias=sql.Identifier(id_to_name[first_id]),
+        alias=sql.Identifier(id_to_alias[first_id]),
     )
 
     joins = [
         sql.SQL("JOIN {id} {alias} ON {conditions}").format(
             id=sql.Identifier(str(node_id)),
-            alias=sql.Identifier(id_to_name[node_id]),
+            alias=sql.Identifier(id_to_alias[node_id]),
             conditions=sql.SQL(" AND ").join(conditions),
         )
         for node_id, conditions in group[1:]
@@ -182,7 +196,7 @@ def construct_matched_query(group, id_to_name):
     keys = [
         sql.SQL("({set_name}::text, {alias}.osm_ids)").format(
             set_name=sql.Literal(id_to_name[node_id]),
-            alias=sql.Identifier(id_to_name[node_id]),
+            alias=sql.Identifier(id_to_alias[node_id]),
         )
         for node_id, _ in group
     ]
@@ -251,7 +265,8 @@ def construct_relations(spot_query):
         ```
         Notes:
         - Each `nodes[i]["id"]` is the name of that node's CTE (cast to text).
-        - Each `nodes[i]["name"]` becomes the SQL table alias for that node.
+        - Each `nodes[i]["name"]` is the set name of that node's rows; its SQL alias is
+          `n<i>` (`node_aliases`).
 
     Returns:
       tuple[list, psycopg2.sql.Composed]:
@@ -275,14 +290,15 @@ def construct_relations(spot_query):
 
     # Creating a mapping from node IDs to node names
     id_to_name = {node["id"]: node["name"] for node in nodes}
+    id_to_alias = node_aliases(nodes)
 
-    groups = order_joins(nodes, edges, id_to_name)
+    groups = order_joins(nodes, edges, id_to_name, id_to_alias)
     related_ids = {node_id for group in groups for node_id, _ in group}
 
     ctes = []
     if groups:
         matched = sql.SQL(" UNION ALL ").join(
-            construct_matched_query(group, id_to_name) for group in groups
+            construct_matched_query(group, id_to_name, id_to_alias) for group in groups
         )
         ctes.append(
             sql.SQL("{matched} AS ({query})").format(
@@ -305,7 +321,7 @@ def construct_relations(spot_query):
                     FROM {id} {name_alias}"""
         ).format(
             type=sql.Literal(node["name"]),
-            name_alias=sql.Identifier(node["name"]),
+            name_alias=sql.Identifier(id_to_alias[node["id"]]),
             id=sql.Identifier(str(node["id"])),
         )
 
@@ -319,7 +335,7 @@ def construct_relations(spot_query):
                 matched=sql.Identifier(MATCHED_CTE),
                 m=sql.Identifier(MATCHED_ALIAS),
                 type=sql.Literal(node["name"]),
-                name_alias=sql.Identifier(node["name"]),
+                name_alias=sql.Identifier(id_to_alias[node["id"]]),
             )
 
         final_queries.append(query_part)
