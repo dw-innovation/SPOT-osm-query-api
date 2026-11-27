@@ -383,6 +383,38 @@ def split_box(bbox):
     return [[west, min_lat, 180.0, max_lat], [-180.0, min_lat, east, max_lat]], center_lon, center_lat
 
 
+def unwrap_area_feature(spot_query):
+    """The query with a GeoJSON Feature (or a FeatureCollection of areas) as its area's outline
+    replaced by the geometry, in place; anything else is left for the schema to judge.
+
+    The geocoders and map tools hand out Features; the API takes a geometry. A Feature used to
+    reach PostGIS and fail there ("invalid GeoJson representation", a 500), a FeatureCollection
+    shapely ("Unknown geometry type"). A collection of several polygons becomes one MultiPolygon.
+
+    Returns:
+        dict: the same query.
+    """
+    area = spot_query.get("area") if isinstance(spot_query, dict) else None
+    geometry = area.get("geometry") if isinstance(area, dict) else None
+    if not isinstance(geometry, dict):
+        return spot_query
+    if geometry.get("type") == "FeatureCollection":
+        parts = [feature.get("geometry") for feature in geometry.get("features") or []
+                 if isinstance(feature, dict)]
+        if len(parts) == 1:
+            geometry = {"type": "Feature", "geometry": parts[0]}
+        elif parts and all(isinstance(part, dict) and part.get("type") in ("Polygon", "MultiPolygon")
+                           for part in parts):
+            polygons = []
+            for part in parts:
+                polygons += [part["coordinates"]] if part["type"] == "Polygon" else part["coordinates"]
+            area["geometry"] = {"type": "MultiPolygon", "coordinates": polygons}
+            return spot_query
+    if geometry.get("type") == "Feature" and isinstance(geometry.get("geometry"), dict):
+        area["geometry"] = geometry["geometry"]
+    return spot_query
+
+
 def set_area(data: str) -> None:
     """Parse the incoming area spec (bbox or polygon) and populate `g.area` & `g.utm`.
 

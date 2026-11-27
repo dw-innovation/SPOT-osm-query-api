@@ -18,6 +18,7 @@ from lib.utils import (
     check_area_surface,
     validate_spot_query,
     clean_spot_query,
+    unwrap_area_feature,
 )
 from lib.database import initialize_connection_pool, get_db, close_db
 from lib.imr_schema import check_draft, check_resolved
@@ -231,7 +232,7 @@ def validate_spot_query_route():
         (flask.Response, int): 200 with {"status":"success"} on success;
         400 with {"status":"error","errorType":"spot_queryInvalid","message": "..."} on failure.
     """
-    data = request.json
+    data = unwrap_area_feature(request.json)
 
     try:
         check_draft(data)
@@ -269,7 +270,7 @@ def get_spot_query_route():
         500: Database-related exceptions (InterfaceError, ProgrammingError, DatabaseError,
             OperationalError); anything else is a JSON 500 "internalError" (`internal_error`).
     """
-    data = request.json
+    data = unwrap_area_feature(request.json)
     db = get_db()
     cursor = db.cursor(cursor_factory=psycopg2.extras.DictCursor)
 
@@ -347,7 +348,7 @@ def run_spot_query_route():
             500 database exceptions; anything else a JSON 500 internalError.
     """
     timer = Timer()
-    data = request.json
+    data = unwrap_area_feature(request.json)
     db = get_db()
 
     try:
