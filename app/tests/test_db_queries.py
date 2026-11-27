@@ -122,3 +122,27 @@ def test_a_value_the_query_cannot_use_is_a_400_with_the_reason(db_client, nodes,
 def test_the_connection_is_fine_after_a_failed_request(db_client):
     run(db_client, [CAFE, PHARMACY], [{"source": 0, "target": 1, "type": "distance", "value": "5 minutes"}])
     assert found(run(db_client, [CAFE]))["cafe"] == {"node/101", "node/102", "node/103"}
+
+
+# QA2: a decimal comma used to be read as the end of the number ("0,2 km" = 0 m), so these
+# found nothing.
+def test_a_distance_with_a_decimal_comma(db_client):
+    edges = [{"source": 0, "target": 1, "type": "distance", "value": "0,2 km"}]
+    assert found(run(db_client, [CAFE, PHARMACY], edges)) == {"cafe": {"node/101"}, "pharmacy": {"node/201"}}
+
+
+def test_a_cluster_spacing_with_a_decimal_comma(db_client):
+    benches = node(0, "bench", leaf("amenity", "bench"), kind="cluster", minPoints=3, maxDistance="0,05 km")
+    features = run(db_client, [benches]).get_json()["results"]["features"]
+    assert len(features) == 1
+    assert set(features[0]["properties"]["osm_ids"]) == {"node/301", "node/302", "node/303"}
+
+
+def test_a_distance_in_feet_and_british_kilometres(db_client):
+    # about 73 m between cafe 101 and the pharmacy: 300 feet (91 m) reach it, 200 feet (61 m) do not
+    near = [{"source": 0, "target": 1, "type": "distance", "value": "300 feet"}]
+    assert found(run(db_client, [CAFE, PHARMACY], near))["cafe"] == {"node/101"}
+    near[0]["value"] = "200 feet"
+    assert found(run(db_client, [CAFE, PHARMACY], near)) == {}
+    near[0]["value"] = "1 kilometre"
+    assert found(run(db_client, [CAFE, PHARMACY], near))["cafe"] == {"node/101", "node/102", "node/103"}

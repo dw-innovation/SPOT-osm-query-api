@@ -87,13 +87,26 @@ the end-to-end benchmark keep byte-identical copies with a drift check, so chang
 first and copy it on. A change that rejects what the previous version accepted gets a new version
 (`$id` and file name).
 
+### Distances
+
+A relation's `value` and a cluster's `maxDistance` are read by one parser (`parse_length` in
+`app/lib/utils.py`): the whole value must be a number and, optionally, a unit; no unit is metres.
+
+- Units, in any case: m, metre(s), meter(s), km, kilometre(s), kilometer(s), cm, mm, ft, foot,
+  feet, `'`, in, inch(es), `"`, yd, yard(s), mi, mile(s), nmi.
+- Numbers: `1.5` and `1,5` are 1.5; `1,100` and `1,000,000` have thousands separators (a comma
+  followed by groups of three digits, unless the number starts with `0,`); with both marks the
+  last one is the decimal mark (`1.000,5`, `1,000.5`); a single `.` is always a decimal point.
+- Refused with `invalidDistance` and the reason: a travel time (`5 minutes`, `10 min walk`), a
+  negative distance, a unit this API does not know, words around the number (`about 200 m`).
+
 ### Errors
 
 Every answer is JSON. A failure has `{"status": "error", "errorType", "message"}`:
 
 | Status | `errorType` | When |
 |--------|-------------|------|
-| 400 | `spot_queryInvalid` | The query does not fit the schema, or a check after it fails: duplicate node names or ids, a broken edge, a node without filters, or a value the query cannot convert. The message starts with a code, e.g. `duplicateNodeNames` or `invalidDistance: '5 minutes' has a unit this API does not know: 'minutes' (the distance between 'cafe' and 'pharmacy')`. `/validate-spot-query` runs the same checks, so what validates also builds. |
+| 400 | `spot_queryInvalid` | The query does not fit the schema, or a check after it fails: duplicate node names or ids, a broken edge, a node without filters, or a value the query cannot convert. The message starts with a code, e.g. `duplicateNodeNames` or `invalidDistance: '5 minutes' is a travel time; SPOT searches by distance (m, km, ft, mi) (the distance between 'cafe' and 'pharmacy')`. `/validate-spot-query` runs the same checks, so what validates also builds. |
 | 422 | `areaInvalid` | The area cannot be read, or is larger than `MAX_AREA` (message `areaExceedsLimit`). |
 | 408 | `queryTimeout` | The query ran longer than `TIMEOUT` ms. |
 | 400, 404, 405 | `badRequest`, `notFound`, `methodNotAllowed` | A body that is not JSON, an unknown route, a wrong method. |

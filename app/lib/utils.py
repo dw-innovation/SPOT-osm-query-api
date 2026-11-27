@@ -113,85 +113,127 @@ def results_to_geojson(results):
     return geojson
 
 
-def distance_to_meters(distance_str: str) -> str:
-    """Normalize a distance string with units into meters.
+# Metres per unit, by the unit as written (lower case). A value without a unit is in metres.
+LENGTH_UNITS = {
+    "m": 1, "meter": 1, "meters": 1, "metre": 1, "metres": 1,
+    "km": 1000, "kilometer": 1000, "kilometers": 1000, "kilometre": 1000, "kilometres": 1000,
+    "cm": 0.01, "centimeter": 0.01, "centimeters": 0.01, "centimetre": 0.01, "centimetres": 0.01,
+    "mm": 0.001, "millimeter": 0.001, "millimeters": 0.001, "millimetre": 0.001, "millimetres": 0.001,
+    "ft": 0.3048, "foot": 0.3048, "feet": 0.3048, "'": 0.3048, "\u2032": 0.3048,
+    "in": 0.0254, "inch": 0.0254, "inches": 0.0254, '"': 0.0254, "\u2033": 0.0254,
+    "yd": 0.9144, "yard": 0.9144, "yards": 0.9144,
+    "mi": 1609.344, "mile": 1609.344, "miles": 1609.344,
+    "nmi": 1852, "nautical mile": 1852, "nautical miles": 1852,
+}
 
-    Accepts values like `"50m"`, `"0.2km"`, `"3 miles"`, `"12ft"`, `"100"`.
-    If no unit is provided, the value is interpreted as meters.
+# Words of time: "5 minutes" (or "10 min walk") is a travel time, which SPOT cannot search.
+TIME_WORDS = {
+    "s", "sec", "secs", "second", "seconds", "min", "mins", "minute", "minutes", "minuten",
+    "h", "hr", "hrs", "hour", "hours", "std", "stunde", "stunden",
+}
 
-    Args:
-        distance_str (str): Value and optional unit.
+_QUANTITY = re.compile(
+    r"\s*(?P<sign>[-+\u2212]?)\s*(?P<number>\d+(?:[.,]\d+)*|[.,]\d+)\s*(?P<unit>\D.*?)?\s*"
+)
 
-    Returns:
-        str: The numeric distance in meters (stringified).
+
+def _read_number(text: str):
+    """The number in "1,5", "1,100", "1.000,5", "12,345,678" or ".5", else None.
+
+    A comma is a decimal comma unless every group after it has three digits and the first
+    group is not "0" ("1,100" = 1100, "1,5" = 1.5, "0,500" = 0.5). With both marks, the last
+    one is the decimal mark. A single "." is always a decimal point ("1.000" = 1); several
+    are thousands separators ("1.000.000").
+    """
+    if "," in text and "." in text:
+        decimal = "," if text.rfind(",") > text.rfind(".") else "."
+        thousands = "." if decimal == "," else ","
+        whole, _, fraction = text.rpartition(decimal)
+        groups = whole.split(thousands)
+        if decimal in whole or not _thousands_groups(groups):
+            return None
+        return float("".join(groups) + "." + fraction)
+    for mark in (",", "."):
+        if mark in text:
+            groups = text.split(mark)
+            if len(groups) == 2 and not (mark == "," and _thousands_groups(groups) and groups[0] != "0"):
+                return float(groups[0] + "." + groups[1])
+            if _thousands_groups(groups) and groups[0] != "0":
+                return float("".join(groups))
+            return None
+    return float(text)
+
+
+def _thousands_groups(groups) -> bool:
+    return 1 <= len(groups[0]) <= 3 and groups[0] != "" and all(len(g) == 3 for g in groups[1:])
+
+
+def _split_quantity(value, code: str, what: str):
+    """(signed number, unit in lower case) of a value such as "1,5 km", "-3", 50 or "25'".
 
     Raises:
-        SpotQueryError: "invalidDistance" if the value is not a number followed by a known
-            unit ("5 minutes", "about 200 m", "-5 m", "***any***"). It is a ValueError.
+        SpotQueryError: `code` if the whole value is not a number, optionally followed by a
+            word or mark.
     """
-    # Conversion rates for different units
-    conversion_rates = {
-        "m": 1,
-        "meters": 1,
-        "meter": 1,
-        "metres": 1,
-        "km": 1000,
-        "kilometer": 1000,
-        "kilometers": 1000,
-        "ft": 0.3048,
-        "foot": 0.3048,
-        "mile": 1609.34,
-        "miles": 1609.34,
-        "mi": 1609.34,
-        "yd": 0.9144,
-        "yard": 0.9144,
-        "yards": 0.9144,
-        "in": 0.0254,
-        "inch": 0.0254,
-        "inches": 0.0254,
-        "cm": 0.01,
-        "centimeter": 0.01,
-        "centimeters": 0.01,
-        "mm": 0.001,
-        "millimeter": 0.001,
-        "millimeters": 0.001,
-    }
-
-    if isinstance(distance_str, bool) or not isinstance(distance_str, (str, int, float)):
-        raise SpotQueryError("invalidDistance", f"{distance_str!r} is not a distance")
-    distance_str = str(distance_str)
-
-    # Use regex to extract value and unit
-    match = re.match(r"(?P<value>[\d.]+)\s?(?P<unit>[a-zA-Z]*)", distance_str)
-
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise SpotQueryError(code, f"{value!r} is not {what}")
+    if isinstance(value, (int, float)):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise SpotQueryError(code, f"{value!r} is not {what}")
+        return float(value), ""
+    match = _QUANTITY.fullmatch(value)
     if not match:
-        raise SpotQueryError(
-            "invalidDistance",
-            f"'{distance_str}' is not a distance: a number and a unit such as m, km, ft or mi",
-        )
+        raise SpotQueryError(code, f"'{value}' is not {what}")
+    number = _read_number(match.group("number"))
+    if number is None:
+        raise SpotQueryError(code, f"'{value}' does not start with a number this API can read")
+    if match.group("sign") in ("-", "\u2212"):
+        number = -number
+    unit = " ".join((match.group("unit") or "").lower().split())
+    return number, unit
 
-    value_str = match.group("value")
-    unit = match.group("unit").lower()
 
-    try:
-        value = float(value_str)
-    except ValueError:
-        raise SpotQueryError("invalidDistance", f"'{distance_str}' does not start with a number")
+def parse_length(value, allow_negative: bool = False) -> float:
+    """A length in metres, from a value such as "1,5 km", "2 kilometres", "50 feet", "25'" or 100.
 
-    # If there's no unit, return the numeric value as a string
-    if not unit:
-        return str(value)
+    The whole value must be a number and, optionally, a unit of `LENGTH_UNITS` (no unit is
+    metres; case, a space before the unit and a trailing "." do not matter).
 
-    # Checking if unit is valid
-    if unit not in conversion_rates:
-        raise SpotQueryError(
-            "invalidDistance", f"'{distance_str}' has a unit this API does not know: '{unit}'"
-        )
+    Args:
+        value (str | int | float): The value as the query holds it.
+        allow_negative (bool): False for distances; True for values a tag is compared with
+            (an elevation below sea level).
 
-    ## Converting to meters
-    distance_meters = str(value * conversion_rates[unit])
+    Returns:
+        float: The length in metres, rounded to a micrometre.
 
-    return distance_meters
+    Raises:
+        SpotQueryError: "invalidDistance" (a ValueError) with the reason: not a number and a
+            unit, a unit this API does not know, a travel time, or a negative distance.
+    """
+    number, unit = _split_quantity(value, "invalidDistance", "a distance: a number and a unit such as m, km, ft or mi")
+    unit = unit.rstrip(".") if unit not in ("'", '"') else unit
+    if unit and unit not in LENGTH_UNITS:
+        if unit.split()[0] in TIME_WORDS:
+            raise SpotQueryError(
+                "invalidDistance", f"'{value}' is a travel time; SPOT searches by distance (m, km, ft, mi)"
+            )
+        raise SpotQueryError("invalidDistance", f"'{value}' has a unit this API does not know: '{unit}'")
+    if number < 0 and not allow_negative:
+        raise SpotQueryError("invalidDistance", f"'{value}' is negative")
+    return round(number * LENGTH_UNITS.get(unit, 1), 6)
+
+
+def distance_to_meters(distance_str) -> str:
+    """A distance (a relation's value, a cluster's maxDistance) in metres, as text ("1500.0").
+
+    See `parse_length`; a distance may not be negative.
+
+    Raises:
+        SpotQueryError: "invalidDistance" if the value is not a distance ("5 minutes",
+            "about 200 m", "-5 m", "***any***"). It is a ValueError.
+    """
+    return str(parse_length(distance_str))
 
 
 # Keys whose values are lengths: their values are converted to metres before they are compared.

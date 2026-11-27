@@ -41,10 +41,10 @@ def measured(value):
 
 
 # Each of these passed /validate-spot-query and then failed at /run-spot-query as a 500
-# "can't execute an empty query" (checked on the local stack before the change).
+# "can't execute an empty query" (checked on the local stack before the change). "2 kilometres"
+# was one of them; it is a distance since QA2 (tests/test_distances_qa2.py).
 UNRUNNABLE = {
     "distance in minutes": near("5 minutes"),
-    "distance in kilometres (British spelling)": near("2 kilometres"),
     "negative distance": near("-200 m"),
     "distance with a word first": near("about 200 m"),
     "distance as a placeholder": near("***numeric***"),
@@ -121,8 +121,8 @@ def test_run_routes_answer_400_with_the_reason(client, route, name):
 
 def test_the_message_says_where(client):
     message = client.post("/validate-spot-query", json=near("5 minutes")).get_json()["message"]
-    assert message == ("invalidDistance: '5 minutes' has a unit this API does not know: 'minutes' "
-                       "(the distance between 'cafe' and 'pharmacy')")
+    assert message == ("invalidDistance: '5 minutes' is a travel time; SPOT searches by distance "
+                       "(m, km, ft, mi) (the distance between 'cafe' and 'pharmacy')")
     message = client.post("/validate-spot-query", json=measured("tall")).get_json()["message"]
     assert "(the filter height > of 'building')" in message
 
