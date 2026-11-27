@@ -76,11 +76,10 @@ def construct_search_area_filter():
     selectivity; with a constant it can estimate from the column statistics how
     many rows the area covers and pick the plan accordingly.
 
-    A bounding box is tested with `&&`, which compares it with the bounding
-    box of each geometry. A GeoJSON area is tested with `ST_Intersects`:
-    comparing bounding boxes there would also return everything in the corners
-    of the area's bounding box that lies outside the area itself. Both use the
-    spatial index.
+    Both a box and a GeoJSON area are tested with `ST_Intersects`, which uses the
+    spatial index and then tests the geometry itself. A box used to be tested with
+    `&&` alone, which compares bounding boxes: a long road or river whose bounding
+    box reached into the map view was found although it never entered it (QA14).
 
     Returns:
         psycopg2.sql.Composed: A SQL condition on the `geom` column.
@@ -90,7 +89,4 @@ def construct_search_area_filter():
     """
     area = construct_search_area_geometry()
 
-    if g.area["type"] == "area":
-        return sql.SQL("ST_Intersects(geom, {area})").format(area=area)
-
-    return sql.SQL("geom && {area}").format(area=area)
+    return sql.SQL("ST_Intersects(geom, {area})").format(area=area)
