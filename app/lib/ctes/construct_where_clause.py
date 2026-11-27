@@ -1,7 +1,7 @@
 import re
 from psycopg2 import sql
 
-from ..utils import distance_to_meters
+from ..utils import filter_value
 from .construct_search_area import construct_search_area_filter
 
 def construct_cte_where_clause(filters):
@@ -66,7 +66,8 @@ def construct_filter(filter):
         psycopg2.sql.Composed: A SQL expression representing the filter clause.
 
     Notes:
-        - Converts distance units for numeric comparisons involving tags like "height".
+        - Converts distance units for numeric comparisons involving tags like "height"
+          (`filter_value`, which raises SpotQueryError for a value it cannot convert).
         - Translates `***any***` value to `tags ? key` (tag presence).
         - Regex values are sanitized before being embedded in the query.
         - Supports numeric filtering with type casting.
@@ -83,10 +84,7 @@ def construct_filter(filter):
 
     key = filter.get("key", "key")
     operator = filter.get("operator", "operator")
-    value = filter.get("value", "value")
-
-    if key in ["height", "width", "length"] or operator in [">", "<"]:
-        value = distance_to_meters(value)
+    value = filter_value(filter)
 
     if value == "***any***":
         return sql.SQL("tags ? {key}").format(key=sql.Literal(key))

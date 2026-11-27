@@ -20,6 +20,7 @@ import os
 
 
 from .ctes.construct_search_area import AreaInvalidError
+from .errors import SpotQueryError
 
 """
 Geospatial utilities for Spot:
@@ -125,7 +126,8 @@ def distance_to_meters(distance_str: str) -> str:
         str: The numeric distance in meters (stringified).
 
     Raises:
-        ValueError: If the string format is invalid or uses an unknown unit.
+        SpotQueryError: "invalidDistance" if the value is not a number followed by a known
+            unit ("5 minutes", "about 200 m", "-5 m", "***any***"). It is a ValueError.
     """
     # Conversion rates for different units
     conversion_rates = {
@@ -155,29 +157,70 @@ def distance_to_meters(distance_str: str) -> str:
         "millimeters": 0.001,
     }
 
+    if isinstance(distance_str, bool) or not isinstance(distance_str, (str, int, float)):
+        raise SpotQueryError("invalidDistance", f"{distance_str!r} is not a distance")
+    distance_str = str(distance_str)
+
     # Use regex to extract value and unit
     match = re.match(r"(?P<value>[\d.]+)\s?(?P<unit>[a-zA-Z]*)", distance_str)
 
     if not match:
-        raise ValueError(f"Invalid format: {distance_str}")
+        raise SpotQueryError(
+            "invalidDistance",
+            f"'{distance_str}' is not a distance: a number and a unit such as m, km, ft or mi",
+        )
 
     value_str = match.group("value")
     unit = match.group("unit").lower()
 
+    try:
+        value = float(value_str)
+    except ValueError:
+        raise SpotQueryError("invalidDistance", f"'{distance_str}' does not start with a number")
+
     # If there's no unit, return the numeric value as a string
     if not unit:
-        return str(float(value_str))
+        return str(value)
 
     # Checking if unit is valid
     if unit not in conversion_rates:
-        raise ValueError(f"Unknown distance unit: {unit}")
-
-    value = float(value_str)
+        raise SpotQueryError(
+            "invalidDistance", f"'{distance_str}' has a unit this API does not know: '{unit}'"
+        )
 
     ## Converting to meters
     distance_meters = str(value * conversion_rates[unit])
 
     return distance_meters
+
+
+# Keys whose values are lengths: their values are converted to metres before they are compared.
+LENGTH_KEYS = ("height", "width", "length")
+
+
+def filter_value(filter):
+    """The value a tag test compares with, as the SQL gets it.
+
+    Values of length keys, and every value compared with "<" or ">", are converted to metres;
+    other values are used as written.
+
+    Args:
+        filter (dict): A leaf filter with "key", "operator" and "value".
+
+    Returns:
+        str: The value to compare with.
+
+    Raises:
+        SpotQueryError: "invalidDistance" if a value that has to be converted cannot be.
+    """
+    key = filter.get("key", "key")
+    operator = filter.get("operator", "operator")
+    value = filter.get("value", "value")
+
+    if key in LENGTH_KEYS or operator in [">", "<"]:
+        return distance_to_meters(value)
+
+    return value
 
 
 def get_utm(longitude: float, latitude: float) -> int:
@@ -399,9 +442,9 @@ def validate_spot_query(spot_query):
 
     Runs after the schema check (`lib.imr_schema`), and checks what the schema cannot: nodes
     present and unique, well-formed edges (no self-loops, no duplicates or inverted duplicates),
-    and each node with at least one filter (directly or nested in `and`/`or`). Each check
-    reads only what the checks before it guarantee, so a malformed query is a ValueError,
-    never a TypeError or KeyError (a 500).
+    each node with at least one filter (directly or nested in `and`/`or`), and every value
+    the query converts readable (`check_values`). Each check reads only what the checks before
+    it guarantee, so a malformed query is a ValueError, never a TypeError or KeyError (a 500).
 
     Args:
         spot_query (dict): Must include:
@@ -419,6 +462,7 @@ def validate_spot_query(spot_query):
             - "selfReferencingEdge"
             - "edgeSourceOrTargetNotInNodes"
             - "duplicateOrInvertedEdge"
+        SpotQueryError: (a ValueError) "invalidDistance: ..." from `check_values`.
     """
     if not isinstance(spot_query, dict):
         raise ValueError("missingNodes")
@@ -461,6 +505,55 @@ def validate_spot_query(spot_query):
             raise ValueError("duplicateOrInvertedEdge")
 
         seen_edges.add(edge_tuple)
+
+    check_values(spot_query)
+
+
+def _leaf_filters(filters):
+    """Every key/operator/value test in a filter tree."""
+    for filter_node in filters or []:
+        if "and" in filter_node or "or" in filter_node:
+            yield from _leaf_filters(filter_node.get("and") or filter_node.get("or"))
+        else:
+            yield filter_node
+
+
+def check_values(spot_query):
+    """Check every value the query builder converts, before anything is built.
+
+    The same conversions the builder uses (`distance_to_meters`, `filter_value`), so
+    /validate-spot-query rejects what /run-spot-query could not run: a distance or cluster
+    spacing without a known unit ("5 minutes", "about 200 m", "-5 m"), and a length or a
+    "<"/">" value that is not a number with a unit.
+
+    Raises:
+        SpotQueryError: "invalidDistance", saying which node or relation holds the value.
+    """
+    names = {node.get("id"): node.get("name") for node in spot_query.get("nodes") or []}
+
+    for node in spot_query.get("nodes") or []:
+        if node.get("type") == "cluster":
+            try:
+                distance_to_meters(node.get("maxDistance", "50"))
+            except SpotQueryError as error:
+                raise error.where(f"maxDistance of the cluster '{node.get('name')}'")
+        for leaf in _leaf_filters(node.get("filters")):
+            try:
+                filter_value(leaf)
+            except SpotQueryError as error:
+                raise error.where(
+                    f"the filter {leaf.get('key')} {leaf.get('operator')} of '{node.get('name')}'"
+                )
+
+    for edge in spot_query.get("edges") or []:
+        if edge.get("type") == "distance":
+            try:
+                distance_to_meters(edge.get("value"))
+            except SpotQueryError as error:
+                raise error.where(
+                    f"the distance between '{names.get(edge.get('source'))}' and "
+                    f"'{names.get(edge.get('target'))}'"
+                )
 
 
 def validate_has_filter(filter_nodes):

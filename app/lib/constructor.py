@@ -1,7 +1,6 @@
 from .ctes.construct import construct_ctes
 from .construct_relations import construct_relations
 from psycopg2 import sql
-from flask import g
 
 """
 Build a complete SQL query (WITH CTEs + JOINed relations) from a graph spec.
@@ -33,31 +32,23 @@ def construct_query_from_graph(spot_query):
         `construct_relations`.
 
     Returns:
-      psycopg2.sql.Composed | None: The composed SQL query if successful; otherwise
-      `None` if an exception is raised during construction (the error is printed).
+      psycopg2.sql.Composed: The composed SQL query.
 
-    Notes:
-      - Exceptions are caught and printed, and the function returns `None`. If you
-        prefer failures to propagate to callers, remove the try/except.
-      - The import `flask.g` is present if you intend to use request-scoped context,
-        but it is not referenced in this function.
+    Raises:
+      SpotQueryError: (a ValueError) for a value the query cannot use, e.g. a distance
+        without a known unit; the routes answer it with a 400 and its message. Any other
+        exception is a bug and propagates as well: errors used to be printed and turned into
+        `None`, which the database then refused as "can't execute an empty query" (a 500
+        that hid the reason).
     """
-    try:
-        # Construct the node CTEs based on the intermediate representation
-        ctes = construct_ctes(spot_query)
+    # Construct the node CTEs based on the intermediate representation
+    ctes = construct_ctes(spot_query)
 
-        # Construct the relations (JOINs) based on the intermediate representation
-        relation_ctes, relations = construct_relations(spot_query)
+    # Construct the relations (JOINs) based on the intermediate representation
+    relation_ctes, relations = construct_relations(spot_query)
 
-        # Combine all CTEs with the SQL WITH clause
-        combined_ctes = sql.SQL("WITH ") + sql.SQL(", ").join(ctes + relation_ctes)
+    # Combine all CTEs with the SQL WITH clause
+    combined_ctes = sql.SQL("WITH ") + sql.SQL(", ").join(ctes + relation_ctes)
 
-        # Combine CTEs and relations to form the final query
-        final_query = sql.SQL(" ").join([combined_ctes, relations])
-
-        # Return the final SQL query
-        return final_query
-
-    except Exception as e:
-        print(f"An error occurred in constructor.py: {e}")
-        return None
+    # Combine CTEs and relations to form the final query
+    return sql.SQL(" ").join([combined_ctes, relations])

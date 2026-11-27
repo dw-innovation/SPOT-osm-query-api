@@ -1,4 +1,5 @@
 from collections import defaultdict
+from .errors import SpotQueryError
 from .utils import distance_to_meters
 import os
 from psycopg2 import sql
@@ -22,6 +23,21 @@ MATCHED_ALIAS = "__m"
 MATCHED_ROW_ALIAS = "__row"
 
 
+def edge_distance(edge, id_to_name):
+    """The distance of a "distance" edge in metres.
+
+    Raises:
+      SpotQueryError: "invalidDistance", naming the two nodes, if the value is not a distance.
+    """
+    try:
+        return distance_to_meters(edge.get("value"))
+    except SpotQueryError as error:
+        raise error.where(
+            f"the distance between '{id_to_name.get(edge.get('source'))}' and "
+            f"'{id_to_name.get(edge.get('target'))}'"
+        )
+
+
 def construct_edge_condition(edge, id_to_name):
     """Build the SQL join condition for one edge of the graph.
 
@@ -36,6 +52,7 @@ def construct_edge_condition(edge, id_to_name):
 
     Raises:
       ValueError: If the edge has an unknown type.
+      SpotQueryError: If a distance edge's value is not a distance.
     """
     source_alias = sql.Identifier(id_to_name[edge["source"]])
     target_alias = sql.Identifier(id_to_name[edge["target"]])
@@ -50,7 +67,7 @@ def construct_edge_condition(edge, id_to_name):
         ).format(
             source_alias=source_alias,
             target_alias=target_alias,
-            distance=sql.Literal(distance_to_meters(edge["value"])),
+            distance=sql.Literal(edge_distance(edge, id_to_name)),
         )
 
     if edge["type"] == "contains":

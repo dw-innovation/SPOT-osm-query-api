@@ -103,3 +103,22 @@ def test_an_area_over_the_size_limit(db_client, monkeypatch):
     monkeypatch.setenv("MAX_AREA", "1")
     answer = run(db_client, [CAFE])
     assert answer.status_code == 422 and answer.get_json()["message"] == "areaExceedsLimit"
+
+
+# QA3 on a real database: before, these reached PostgreSQL as an empty query and came back as
+# a 500 "can't execute an empty query".
+@pytest.mark.parametrize("nodes, edges", [
+    ([CAFE, PHARMACY], [{"source": 0, "target": 1, "type": "distance", "value": "5 minutes"}]),
+    ([CAFE, PHARMACY], [{"source": 0, "target": 1, "type": "distance", "value": "-200 m"}]),
+    ([node(0, "bench", leaf("amenity", "bench"), kind="cluster", minPoints=3, maxDistance="a few metres")], []),
+    ([node(0, "building", leaf("building", "yes"), leaf("height", "tall", ">"))], []),
+], ids=["minutes", "negative", "cluster spacing in words", "height in words"])
+def test_a_value_the_query_cannot_use_is_a_400_with_the_reason(db_client, nodes, edges):
+    answer = run(db_client, nodes, edges)
+    assert answer.status_code == 400
+    assert answer.get_json()["message"].startswith("invalidDistance: ")
+
+
+def test_the_connection_is_fine_after_a_failed_request(db_client):
+    run(db_client, [CAFE, PHARMACY], [{"source": 0, "target": 1, "type": "distance", "value": "5 minutes"}])
+    assert found(run(db_client, [CAFE]))["cafe"] == {"node/101", "node/102", "node/103"}

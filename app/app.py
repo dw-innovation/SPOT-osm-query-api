@@ -4,6 +4,7 @@ from datetime import datetime
 from flask import Flask, request, jsonify, g
 from flask_cors import CORS
 from jsonschema import exceptions
+from werkzeug.exceptions import HTTPException
 import psycopg2
 from psycopg2 import DatabaseError, ProgrammingError, InterfaceError, OperationalError
 from psycopg2.extensions import QueryCanceledError
@@ -140,6 +141,40 @@ def check_jwt():
 HEALTH_TIMEOUT = float(os.getenv("HEALTH_TIMEOUT_SECONDS", "5"))
 
 
+@app.errorhandler(HTTPException)
+def http_error(error):
+    """Errors Flask raises itself (unknown route, wrong method, a body that is not JSON) as JSON,
+    like every other answer of this API, instead of an HTML page."""
+    return (
+        jsonify(
+            {
+                "status": "error",
+                "errorType": type(error).__name__[:1].lower() + type(error).__name__[1:],
+                "message": error.description,
+            }
+        ),
+        error.code,
+    )
+
+
+@app.errorhandler(Exception)
+def internal_error(error):
+    """Anything a route did not expect is a bug: logged with its traceback, answered as a JSON
+    500 that says so, without internals. Expected failures (a bad query, a bad area, a timeout,
+    the database) are answered by the routes themselves."""
+    app.logger.exception("Unexpected error on %s", request.path)
+    return (
+        jsonify(
+            {
+                "status": "error",
+                "errorType": "internalError",
+                "message": "internalError: the query API failed on this request; the error is logged",
+            }
+        ),
+        500,
+    )
+
+
 @app.route("/health", methods=["GET"])
 def health():
     """
@@ -227,9 +262,12 @@ def get_spot_query_route():
         str | flask.Response: SQL query string on success; JSON error response otherwise.
 
     Errors:
+        400 (spot_queryInvalid): The schema or the checks of `validate_spot_query` failed,
+            including a value the query cannot convert ("invalidDistance: ...").
         422 (areaInvalid): When the area is invalid.
-        400 (valueError): Validation errors.
-        500: Database-related exceptions (InterfaceError, ProgrammingError, DatabaseError, OperationalError).
+        400 (valueError): A value error while building the query.
+        500: Database-related exceptions (InterfaceError, ProgrammingError, DatabaseError,
+            OperationalError); anything else is a JSON 500 "internalError" (`internal_error`).
     """
     data = request.json
     db = get_db()
@@ -239,8 +277,12 @@ def get_spot_query_route():
         check_resolved(data)
         validate_spot_query(data)
     except (exceptions.ValidationError, ValueError) as e:
-        print(e)
-        return jsonify({"error": str(e)}), 400
+        return (
+            jsonify(
+                {"status": "error", "errorType": "spot_queryInvalid", "message": str(e)}
+            ),
+            400,
+        )
 
     try:
         cleaned_spot_query = clean_spot_query(data)
@@ -298,10 +340,11 @@ def run_spot_query_route():
               "status": "success"
             }
         Error responses:
+            400 spot_queryInvalid (schema, `validate_spot_query`, e.g. "invalidDistance: ..."),
             422 areaInvalid,
             408 queryTimeout (QueryCanceledError),
             400 valueError,
-            500 database exceptions.
+            500 database exceptions; anything else a JSON 500 internalError.
     """
     timer = Timer()
     data = request.json
