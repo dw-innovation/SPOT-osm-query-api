@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 from datetime import datetime
 from flask import Flask, request, jsonify, g
@@ -94,12 +95,31 @@ DATABASE = {
     "port": os.getenv("DATABASE_PORT"),
 }
 
-@app.before_first_request
+_pool_lock = threading.Lock()
+_pool_ready = False
+
+
 def setup():
     """
-    Initialize the database connection pool before the first request.
+    Initialize the database connection pool (once; see ensure_pool).
     """
     initialize_connection_pool(DATABASE)
+
+
+@app.before_request
+def ensure_pool():
+    """
+    Initialize the connection pool before the first request. Flask 2.3 removed
+    `before_first_request`, which did this; the lock keeps two threads from
+    both initialising it, and a failed start is tried again on the next request.
+    """
+    global _pool_ready
+    if _pool_ready:
+        return
+    with _pool_lock:
+        if not _pool_ready:
+            setup()
+            _pool_ready = True
 
 @app.teardown_appcontext
 def teardown(e=None):
