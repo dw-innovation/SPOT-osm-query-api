@@ -47,8 +47,11 @@ def construct_edge_condition(edge, id_to_name):
       id_to_name (dict): Maps node ids to node names, which are the SQL aliases.
 
     Returns:
-      psycopg2.sql.Composed: `ST_DWithin(...)` for a "distance" edge,
-      `ST_Intersects(...)` for a "contains" edge.
+      psycopg2.sql.Composed: `ST_DWithin(...)` for a "distance" edge, `ST_Covers(source,
+      target)` for a "contains" edge: the source (the park) covers the target (the
+      playground), boundary included, on the stored geometries (WGS84: a test of position,
+      which a projection would only blur at the outline). It used to be a symmetric `ST_Intersects`, so a
+      playground that only touched or overlapped the park counted, and so did the reverse.
 
     Raises:
       ValueError: If the edge has an unknown type.
@@ -72,7 +75,7 @@ def construct_edge_condition(edge, id_to_name):
 
     if edge["type"] == "contains":
         return sql.SQL(
-            "ST_Intersects({source_alias}.transformed_geom, {target_alias}.transformed_geom)"
+            "ST_Covers({source_alias}.geom, {target_alias}.geom)"
         ).format(source_alias=source_alias, target_alias=target_alias)
 
     raise ValueError("unknownEdgeType")
@@ -206,7 +209,8 @@ def construct_relations(spot_query):
 
     - `"distance"`: Uses `ST_DWithin(source.transformed_geom, target.transformed_geom, meters)`
       where the distance is parsed and normalized to meters via `distance_to_meters`.
-    - `"contains"`: Uses `ST_Intersects(source.transformed_geom, target.transformed_geom)`.
+    - `"contains"`: Uses `ST_Covers(source.geom, target.geom)`: the
+      source contains the target (direction kept, see `clean_spot_query`).
 
     A row of a node that has edges is part of the result if there is a
     combination of rows, one from each node it is connected to directly or

@@ -67,6 +67,10 @@ FEATURES = [
      "POLYGON((7.002 50.002, 7.004 50.002, 7.004 50.004, 7.002 50.004, 7.002 50.002))"),
     ("node", 601, {"leisure": "playground"}, "POINT(7.0030 50.0030)"),
     ("node", 602, {"leisure": "playground"}, "POINT(7.0080 50.0030)"),
+    # a playground area across the park's eastern edge (7.004): it overlaps the park, it is not in it
+    ("way", 603, {"leisure": "playground"}, square(7.0038, 50.0025)),
+    # a waste basket on the park's southern outline
+    ("node", 604, {"amenity": "waste_basket"}, "POINT(7.0030 50.0020)"),
     # restaurants: a ";" list of cuisines, a value in capitals, names with accents and in Cyrillic
     ("node", 901, {"amenity": "restaurant", "cuisine": "italian;pizza", "name": "Café Kölsch"},
      "POINT(7.0040 50.0070)"),

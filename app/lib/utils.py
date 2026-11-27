@@ -671,12 +671,14 @@ def validate_has_filter(filter_nodes):
 
 
 def clean_spot_query(spot_query):
-    """Canonicalize a Spot graph spec by sorting nodes/edges and orienting edges.
+    """Canonicalize a Spot graph spec by sorting nodes/edges and orienting distance edges.
 
     - Nodes are sorted by `"id"`.
-    - For each edge, if `source >= target`, the endpoints are swapped so that
-      `source < target` (normalization helps detect duplicates).
-    - Edges are then sorted by `(source, target)`.
+    - A "distance" edge with `source >= target` gets its endpoints swapped so that
+      `source < target` (a distance has no direction). A "contains" edge keeps its direction:
+      its source contains its target (it used to be swapped as well, which did not matter
+      while "contains" was a symmetric intersection).
+    - Edges are then sorted by their lower and higher endpoint.
 
     Args:
         spot_query (dict): A graph specification with `nodes` and `edges`.
@@ -684,19 +686,18 @@ def clean_spot_query(spot_query):
     Returns:
         dict: The same dict instance, mutated in place and returned for convenience.
     """
-    nodes, edges = spot_query.get("nodes", []), spot_query.get("edges", [])
+    nodes, edges = spot_query.get("nodes", []), spot_query.get("edges", []) or []
 
     # Sort nodes by 'id'
     sorted_nodes = sorted(nodes, key=lambda x: x["id"])
     spot_query["nodes"] = sorted_nodes
 
-    # Invert 'source' and 'target' where 'target' is not greater than 'source' and sort edges
     for edge in edges:
         source, target = edge.get("source"), edge.get("target")
-        if source >= target:
+        if edge.get("type") != "contains" and source >= target:
             edge["source"], edge["target"] = target, source
 
-    sorted_edges = sorted(edges, key=lambda x: (x["source"], x["target"]))
+    sorted_edges = sorted(edges, key=lambda x: (min(x["source"], x["target"]), max(x["source"], x["target"])))
     spot_query["edges"] = sorted_edges
 
     return spot_query
