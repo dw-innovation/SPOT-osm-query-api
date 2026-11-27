@@ -106,21 +106,6 @@ def setup():
     initialize_connection_pool(DATABASE)
 
 
-@app.before_request
-def ensure_pool():
-    """
-    Initialize the connection pool before the first request. Flask 2.3 removed
-    `before_first_request`, which did this; the lock keeps two threads from
-    both initialising it, and a failed start is tried again on the next request.
-    """
-    global _pool_ready
-    if _pool_ready:
-        return
-    with _pool_lock:
-        if not _pool_ready:
-            setup()
-            _pool_ready = True
-
 @app.teardown_appcontext
 def teardown(e=None):
     """
@@ -148,6 +133,31 @@ def check_service_token():
         return jsonify({"status": "error", "errorType": "unauthenticated",
                         "message": f"unauthenticated: {exc}"}), 401
     return None
+
+
+# Registered after check_service_token, so a caller without a token never makes the service
+# connect to the database (M6 review).
+@app.before_request
+def ensure_pool():
+    """
+    Initialize the connection pool before the first request. Flask 2.3 removed
+    `before_first_request`, which did this; the lock keeps two threads from
+    both initialising it, and a failed start is tried again on the next request.
+    For /health a failed start is not an error of the route: it answers 503 and names it.
+    """
+    global _pool_ready
+    if _pool_ready:
+        return
+    with _pool_lock:
+        if not _pool_ready:
+            try:
+                setup()
+            except Exception as exc:  # noqa: BLE001 - /health reports it, other routes raise it
+                if request.endpoint == "health":
+                    g.pool_error = exc
+                    return
+                raise
+            _pool_ready = True
 
 HEALTH_TIMEOUT = float(os.getenv("HEALTH_TIMEOUT_SECONDS", "5"))
 
@@ -218,6 +228,8 @@ def health():
     started = time.monotonic()
 
     try:
+        if "pool_error" in g:
+            raise g.pool_error
         connection = get_db()
         with connection.cursor() as cursor:
             cursor.execute(f"SET LOCAL statement_timeout = {int(HEALTH_TIMEOUT * 1000)}")
