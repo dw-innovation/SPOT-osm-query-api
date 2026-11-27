@@ -43,3 +43,15 @@ def test_env_example_has_every_required_setting():
 @pytest.mark.parametrize("phrase", ["**no authentication**", "AUTH_ENABLED"])
 def test_auth_off_by_default_is_said(phrase):
     assert phrase in README
+
+
+def test_the_quickstart_run_sets_every_required_setting():
+    # the README's docker run left out TIMEOUT, so the container it starts exits at once
+    listed = re.search(r"required_vars = \[(.*?)\]", (ROOT / "app" / "app.py").read_text(encoding="utf-8"), re.S)
+    required = set(re.findall(r'"([A-Z_]+)"', listed.group(1)))
+    run = re.search(r"```bash\n(docker run .*?)```", README, re.S).group(1)
+    assert required <= set(re.findall(r"-e ([A-Z_]+)=", run))
+
+
+def test_the_readme_does_not_say_every_endpoint_needs_a_token():
+    assert "All endpoints require a valid JWT" not in README

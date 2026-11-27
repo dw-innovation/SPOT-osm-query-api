@@ -28,6 +28,7 @@ docker run -p 5000:5000 \
   -e DATABASE_PORT='5432' \
   -e TABLE_VIEW='germany' \
   -e JWT_SECRET='your_jwt_secret' \
+  -e TIMEOUT='20000' \
   osmapi
 ```
 
@@ -44,7 +45,7 @@ docker run -p 5000:5000 \
 | `DATABASE_HOST` | Host address of the DB server. |
 | `DATABASE_PORT` | Port for the DB connection. |
 | `JWT_SECRET` | **Secret**: Secret used for API auth via JWT. |
-| `PORT` | Port to expose the API on (default: `5000`). |
+| `PORT` | Not read: the image listens on port 5000 (`app/gunicorn.conf.py`); map it with `docker run -p`. |
 | `MAX_AREA` | Largest search area in km² (default: `5000`). |
 | `TIMEOUT` | **Required.** Statement timeout of a query in ms (the code's fallback is `20000`). |
 | `AUTH_ENABLED` | `true`: every route but `/health` needs `Authorization: Bearer <HS256 JWT signed with JWT_SECRET>`. Default `false`: **no authentication** (the frontend's token does not fit yet, see the plan's session 19). |
@@ -193,7 +194,7 @@ database). The DB-backed tests include the end-to-end benchmark's 165 gold IMRs
 
 ### Authentication
 
-All endpoints require a valid JWT token for authentication. The token should be included in the `Authorization` header of each request in the following format:
+With `AUTH_ENABLED=true`, every route but `/health` requires a JWT (HS256, signed with `JWT_SECRET`) in the `Authorization` header of each request (by default authentication is off, see `AUTH_ENABLED` above):
 
 `Authorization: Bearer <your_jwt_token>`
 
