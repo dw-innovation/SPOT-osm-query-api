@@ -50,3 +50,14 @@ def test_db_the_cap_measures_on_the_spheroid(db_client, monkeypatch):
     monkeypatch.setenv("MAX_AREA", "2956")
     answer = run(db_client, cafe, area=box)
     assert answer.status_code == 422 and answer.get_json()["message"] == "areaExceedsLimit"
+
+
+@pytest.mark.parametrize("bbox", [
+    [-180.0, -80.0, 180.0, 80.0],   # the whole width: a polygon whose edges meet, 0 km² as geography
+    [-200.0, 10.0, 200.0, 11.0],    # a zoomed-out view, 400° wide
+    [-179.0, 0.0, 179.0, 0.04],     # 358° wide: its long edges as great circles took the short way
+    [-90.0, 0.0, 90.0, 1.0],        # exactly 180° wide: "Antipodal edge detected", a 500
+])
+def test_db_the_cap_holds_for_wide_boxes(db_client, bbox):
+    answer = run(db_client, [node(0, "cafe", leaf("amenity", "cafe"))], area={"type": "bbox", "bbox": bbox})
+    assert answer.status_code == 422 and answer.get_json()["message"] == "areaExceedsLimit", answer.get_json()

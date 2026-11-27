@@ -550,7 +550,10 @@ def calculate_area_size(db) -> float:
         area = sql.SQL("ST_SetSRID(ST_GeomFromGeoJSON({}), 4326)").format(sql.Literal(g.area["geometry"]))
     else:
         area = construct_search_area_geometry()
-    query = sql.SQL("SELECT ST_Area(({area})::geography)").format(area=area)
+    # edges cut into pieces of at most 1° first: as geography an edge is a great circle, so a
+    # box's long east-west edges took the short way round (a box the whole width wide measured
+    # 0 km², one 180° wide failed with "Antipodal edge detected"); small outlines are unchanged
+    query = sql.SQL("SELECT ST_Area(ST_Segmentize(({area}), 1)::geography)").format(area=area)
     cursor.execute(query)
 
     return cursor.fetchone()[0]
