@@ -67,6 +67,13 @@ FEATURES = [
      "POLYGON((7.002 50.002, 7.004 50.002, 7.004 50.004, 7.002 50.004, 7.002 50.002))"),
     ("node", 601, {"leisure": "playground"}, "POINT(7.0030 50.0030)"),
     ("node", 602, {"leisure": "playground"}, "POINT(7.0080 50.0030)"),
+    # restaurants: a ";" list of cuisines, a value in capitals, names with accents and in Cyrillic
+    ("node", 901, {"amenity": "restaurant", "cuisine": "italian;pizza", "name": "Café Kölsch"},
+     "POINT(7.0040 50.0070)"),
+    ("node", 902, {"amenity": "restaurant", "cuisine": "Italian", "name": "Кафе Москва"},
+     "POINT(7.0045 50.0070)"),
+    ("node", 903, {"amenity": "restaurant", "cuisine": "pizza", "name": "Cafe Rhein"},
+     "POINT(7.0050 50.0072)"),
 ]
 
 

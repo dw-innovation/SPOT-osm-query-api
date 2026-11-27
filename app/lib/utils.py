@@ -265,8 +265,12 @@ def parse_number(value) -> float:
 
 
 def is_any(value) -> bool:
-    """True for the value that tests only whether the key is present."""
-    return value == ANY_VALUE
+    """True for the value that tests only whether the key is present, in any case.
+
+    The bundles write it `***any***`, a few `***ANY***` (8 road bundles); both used to differ, and
+    `***ANY***` was compared as the text "***ANY***", which no tag holds.
+    """
+    return isinstance(value, str) and value.strip().lower() == ANY_VALUE
 
 
 def filter_value(filter):

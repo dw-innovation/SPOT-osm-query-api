@@ -104,6 +104,21 @@ def number_tag_sql(key):
     ).format(tag=tag, pattern=sql.Literal(f"^[[:space:]]*{TAG_NUMBER}[[:space:]]*$"))
 
 
+def equal_value_sql(key, value):
+    """The tag equals the value, in any case, or one of the values of a ";" list equals it.
+
+    OSM writes several values of one key with ";" ("cuisine=italian;pizza"), so a restaurant
+    with "italian;pizza" is an Italian restaurant; and "=" used to be case-sensitive, so
+    "cuisine=Italian" was not "italian". Spaces around a ";" do not count.
+    """
+    tag = sql.SQL("lower(tags->>{key})").format(key=sql.Literal(key))
+    wanted = sql.Literal(str(value).lower())
+    return sql.SQL(
+        "({tag} = {wanted} OR (strpos({tag}, ';') > 0 AND {wanted} = ANY("
+        "regexp_split_to_array({tag}, {separator}))))"
+    ).format(tag=tag, wanted=wanted, separator=sql.Literal("[[:space:]]*;[[:space:]]*"))
+
+
 def construct_filter(filter):
     """
     Recursively constructs a SQL condition from a filter dictionary.
@@ -123,7 +138,9 @@ def construct_filter(filter):
     Notes:
         - Converts distance units for numeric comparisons involving tags like "height"
           (`filter_value`, which raises SpotQueryError for a value it cannot convert).
-        - Translates `***any***` value to `tags ? key` (tag presence), before any conversion.
+        - Translates `***any***` (in any case) to `tags ? key` (tag presence), before any conversion.
+        - "=" on any other key compares in any case and matches one value of a ";" list
+          (`equal_value_sql`).
         - A length key (height, width, length) with "=" or "~" compares the tag's value in
           metres (`length_tag_sql`) with the value in metres, within a millimetre.
         - "<" and ">" compare the tag in metres for a length key, as a plain number
@@ -177,9 +194,6 @@ def construct_filter(filter):
         )
 
     else:
-        sql_template = sql.SQL("tags->> {key} = {value}").format(
-            key=sql.Literal(key),
-            value=sql.Literal(value)
-        )
+        sql_template = equal_value_sql(key, value)
 
     return sql_template
