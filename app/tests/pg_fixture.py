@@ -71,6 +71,10 @@ FEATURES = [
     ("way", 603, {"leisure": "playground"}, square(7.0038, 50.0025)),
     # a waste basket on the park's southern outline
     ("node", 604, {"amenity": "waste_basket"}, "POINT(7.0030 50.0020)"),
+    # three picnic tables about 10 m apart, each tagged differently
+    ("node", 911, {"leisure": "picnic_table"}, "POINT(7.01850 50.00600)"),
+    ("node", 912, {"leisure": "picnic_table", "covered": "yes"}, "POINT(7.01864 50.00600)"),
+    ("node", 913, {"leisure": "picnic_table", "material": "wood"}, "POINT(7.01878 50.00604)"),
     # restaurants: a ";" list of cuisines, a value in capitals, names with accents and in Cyrillic
     ("node", 901, {"amenity": "restaurant", "cuisine": "italian;pizza", "name": "Café Kölsch"},
      "POINT(7.0040 50.0070)"),
