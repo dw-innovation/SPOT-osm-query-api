@@ -19,7 +19,7 @@ from collections import defaultdict
 import os
 
 
-from .ctes.construct_search_area import AreaInvalidError
+from .ctes.construct_search_area import AreaInvalidError, construct_search_area_geometry
 from .errors import SpotQueryError
 
 """
@@ -309,30 +309,38 @@ def filter_value(filter):
 
 
 def get_utm(longitude: float, latitude: float) -> int:
-    """Determine the EPSG code for the UTM zone of a lon/lat location.
+    """The EPSG code of the projection the query measures distances in, for a lon/lat centre.
+
+    The UTM zone of the point (326xx north, 327xx south), with the zone exceptions of the UTM
+    grid: south-west Norway is zone 32 (56-64° N, 3-12° E) and Svalbard zones 31, 33, 35 and
+    37 (72-84° N). Beyond UTM's latitudes, the polar stereographic UPS (EPSG 32661 north of
+    84° N, 32761 south of 80° S). It used to return the zone "61" for longitude 180 (EPSG
+    32661, the UPS north pole), ignore the exceptions, and refuse polar areas.
 
     Args:
-        longitude (float): Longitude in degrees, must be in [-180, 180].
-        latitude (float): Latitude in degrees, must be in [-80, 84] for UTM.
+        longitude (float): Longitude in degrees, in [-180, 180].
+        latitude (float): Latitude in degrees, in [-90, 90].
 
     Returns:
-        int: EPSG code for the matching UTM zone (326xx for N, 327xx for S).
+        int: The EPSG code.
 
     Raises:
-        ValueError: If latitude/longitude are outside supported ranges.
+        ValueError: If the longitude or latitude is out of range.
     """
-    if -180 <= longitude <= 180:
-        zone_number = int((longitude + 180) / 6) + 1
-        if -80 <= latitude < 0:
-            return 32700 + zone_number  # Southern Hemisphere
-        elif 0 <= latitude <= 84:
-            return 32600 + zone_number  # Northern Hemisphere
-        else:
-            raise ValueError(
-                "Latitude out of range. UTM only supports between 80°S and 84°N."
-            )
-    else:
+    if not (-180 <= longitude <= 180):
         raise ValueError("Longitude out of range.")
+    if not (-90 <= latitude <= 90):
+        raise ValueError("Latitude out of range.")
+    if latitude > 84:
+        return 32661
+    if latitude < -80:
+        return 32761
+    zone = min(int((longitude + 180) / 6) + 1, 60)
+    if 56 <= latitude < 64 and 3 <= longitude < 12:
+        zone = 32
+    elif 72 <= latitude <= 84 and 0 <= longitude < 42:
+        zone = 31 if longitude < 9 else 33 if longitude < 21 else 35 if longitude < 33 else 37
+    return (32600 if latitude >= 0 else 32700) + zone
 
 
 def set_area(data: str) -> None:
@@ -406,7 +414,9 @@ def check_area_surface(db):
 def calculate_area_size(db) -> float:
     """Compute the surface of the active area in square meters.
 
-    Uses PostGIS to compute the area after transforming to the area's UTM EPSG.
+    Measured on the spheroid (`geography`), so the size is right anywhere: it used to be
+    measured in the UTM zone of the area's centre, which stretches an area far from that
+    zone's middle and failed for polar areas.
 
     Args:
         db (psycopg2.extensions.connection): Open database connection.
@@ -419,23 +429,12 @@ def calculate_area_size(db) -> float:
         psycopg2.Error: If the SQL execution fails.
     """
     cursor = db.cursor()
-
-    if g.area["type"] == "bbox":
-        bbox = g.area["bbox"]
-        query = sql.SQL(
-            "SELECT ST_Area(ST_Transform(ST_MakeEnvelope({}, {}, {}, {}, 4326), {}))"
-        ).format(
-            sql.Literal(bbox[0]),
-            sql.Literal(bbox[1]),
-            sql.Literal(bbox[2]),
-            sql.Literal(bbox[3]),
-            sql.Literal(g.utm),
-        )
-    elif g.area["type"] == "area":
-        query = sql.SQL(
-            "SELECT ST_Area(ST_Transform(ST_GeomFromGeoJSON({}), {}))"
-        ).format(sql.Literal(g.area["geometry"]), sql.Literal(g.utm))
-
+    if g.area["type"] == "area":
+        # the outline as given, not the simplified one the search uses
+        area = sql.SQL("ST_SetSRID(ST_GeomFromGeoJSON({}), 4326)").format(sql.Literal(g.area["geometry"]))
+    else:
+        area = construct_search_area_geometry()
+    query = sql.SQL("SELECT ST_Area(({area})::geography)").format(area=area)
     cursor.execute(query)
 
     return cursor.fetchone()[0]
