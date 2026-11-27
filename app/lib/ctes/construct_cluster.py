@@ -39,7 +39,9 @@ def construct_cluster_cte(node):
     try:
         eps = node.get("maxDistance", "50")
         eps_in_meters = float(distance_to_meters(eps))
-        min_points = node.get("minPoints", 2)
+        # 3.0 counts as an integer in JSON and passes the schema, but PostGIS's minpoints takes
+        # no numeric value
+        min_points = int(node.get("minPoints", 2))
         set_id = node.get("id", "id")
         set_name = node.get("name", "name")
         cluster_name = f"cluster_{set_id}_{set_name}".replace(" ", "_")

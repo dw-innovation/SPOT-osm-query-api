@@ -19,8 +19,8 @@
       "description": "All ('and') or any ('or') of a non-empty list of tests.",
       "type": "object",
       "properties": {
-        "and": { "type": "array", "items": { "$ref": "#/definitions/NestedCondition" } },
-        "or": { "type": "array", "items": { "$ref": "#/definitions/NestedCondition" } }
+        "and": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/NestedCondition" } },
+        "or": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/NestedCondition" } }
       },
       "oneOf": [{ "required": ["and"] }, { "required": ["or"] }]
     },
@@ -37,7 +37,7 @@
       "properties": {
         "id": { "type": "number" },
         "type": { "type": "string", "const": "nwr" },
-        "name": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
         "display_name": { "type": "string" },
         "filters": { "$ref": "#/definitions/Filters" }
       },
@@ -49,13 +49,13 @@
       "properties": {
         "id": { "type": "number" },
         "type": { "type": "string", "const": "cluster" },
-        "name": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
         "display_name": { "type": "string" },
         "filters": { "$ref": "#/definitions/Filters" },
-        "minPoints": { "type": "number" },
-        "maxDistance": { "type": "string" }
+        "minPoints": { "type": "integer", "minimum": 1 },
+        "maxDistance": { "type": "string", "minLength": 1 }
       },
-      "required": ["id", "filters", "type", "minPoints", "maxDistance"]
+      "required": ["id", "name", "filters", "type", "minPoints", "maxDistance"]
     },
     "Node": {
       "oneOf": [{ "$ref": "#/definitions/Cluster" }, { "$ref": "#/definitions/NWR" }]
@@ -67,7 +67,7 @@
         "source": { "type": "number" },
         "target": { "type": "number" },
         "type": { "type": "string", "const": "distance" },
-        "value": { "type": "string" },
+        "value": { "type": "string", "minLength": 1 },
         "spatial_term": { "$ref": "#/definitions/SpatialTerm" }
       },
       "required": ["source", "target", "type", "value"]
@@ -102,16 +102,21 @@
     "Box": {
       "description": "[min lon, min lat, max lon, max lat]",
       "type": "array",
-      "items": { "type": "number" }
+      "items": { "type": "number" },
+      "minItems": 4,
+      "maxItems": 4
     },
     "Area": {
-      "description": "type 'area': a named area ('value'), with its outline in 'geometry' once resolved. type 'bbox': a box, the map view while 'bbox' is not given yet.",
+      "description": "type 'area': a named area ('value'), with its outline in 'geometry' once resolved. type 'bbox': a box, the map view while 'bbox' is missing or empty.",
       "type": "object",
       "properties": {
         "type": { "type": "string", "enum": ["area", "bbox"] },
         "value": { "type": "string" },
         "geometry": { "$ref": "#/definitions/Geometry" },
-        "bbox": { "$ref": "#/definitions/Box" }
+        "bbox": {
+          "description": "The box, or [] while the map view is still to come (the chat conversion sends it so).",
+          "anyOf": [{ "type": "array", "maxItems": 0 }, { "$ref": "#/definitions/Box" }]
+        }
       },
       "required": ["type"],
       "if": { "properties": { "type": { "const": "area" } } },
@@ -127,7 +132,7 @@
       "allOf": [{ "$ref": "#/definitions/Area" }],
       "if": { "properties": { "type": { "const": "area" } } },
       "then": { "required": ["geometry"] },
-      "else": { "required": ["bbox"] }
+      "else": { "properties": { "bbox": { "$ref": "#/definitions/Box" } }, "required": ["bbox"] }
     },
     "Draft": {
       "description": "The IMR before the area is resolved (see the description at the top).",
@@ -143,7 +148,7 @@
   "type": "object",
   "properties": {
     "area": { "$ref": "#/definitions/ResolvedArea" },
-    "nodes": { "type": "array", "items": { "$ref": "#/definitions/Node" } },
+    "nodes": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/Node" } },
     "edges": { "$ref": "#/definitions/Edges" }
   },
   "required": ["area", "nodes"]
