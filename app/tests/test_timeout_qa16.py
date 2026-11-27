@@ -13,7 +13,7 @@ from tests.test_db_queries import CAFE, found, run
 def test_db_a_timeout_is_a_504(db_client, monkeypatch):
     # a query that takes 200 ms against a statement timeout of 20 ms
     monkeypatch.setenv("TIMEOUT", "20")
-    monkeypatch.setattr(constructor, "construct_query_from_graph", lambda query: sql.SQL("SELECT pg_sleep(0.2)"))
+    monkeypatch.setattr(constructor, "construct_plan", lambda query, temp_tables=False: ([], sql.SQL("SELECT pg_sleep(0.2)")))
     answer = run(db_client, [CAFE])
     body = answer.get_json()
     assert answer.status_code == 504, body
@@ -23,7 +23,7 @@ def test_db_a_timeout_is_a_504(db_client, monkeypatch):
 def test_db_the_next_query_runs(db_client, monkeypatch):
     monkeypatch.setenv("TIMEOUT", "20")
     with monkeypatch.context() as patch:
-        patch.setattr(constructor, "construct_query_from_graph", lambda query: sql.SQL("SELECT pg_sleep(0.2)"))
+        patch.setattr(constructor, "construct_plan", lambda query, temp_tables=False: ([], sql.SQL("SELECT pg_sleep(0.2)")))
         run(db_client, [CAFE])
     monkeypatch.setenv("TIMEOUT", "20000")
     assert found(run(db_client, [CAFE]))["cafe"]

@@ -56,6 +56,10 @@ docker run -p 5000:5000 \
 | `RESPONSE_AREA` | `full` (default): `/run-spot-query` echoes the area with its outline, which the frontend draws; `summary`: only its type, name, centre and bounds. The frontend's `lodestar` branch draws its own outline and works with either; the frontend of `main` needs `full`. The local stack runs `summary`. |
 | `DISTANCE_TO_EDGE` | `on`: a distance to a line (a river mapped as its centre line) is measured from its edge, half its width added; `off` (default): from the stored geometry, as before. A proposal for the team, see `app/lib/edge_distance.py`. |
 | `DISTANCE_EDGE_WIDTHS` | With `DISTANCE_TO_EDGE=on`: the width in metres of a line without a `width` tag, by its `waterway` value (default: `river=50,canal=20`; empty: the tag only). A value that is not `name=metres` stops the service at start. |
+| `TAG_TOKENS` | `auto` (default), `on` or `off`: answer `=` on an ordinary key from the GIN index on `spot_tag_tokens(tags)` that `sql/speed.sql` of the import repository (`SPOT-osm2pgsql-docker`) creates. `auto` uses it when every table the view reads has that index (checked in the database, see `SPEED_CHECK_SECONDS`), `on` always, `off` never. The same rows come back either way; see "Speed". |
+| `SPEED_CHECK_SECONDS` | How long the `auto` check of `TAG_TOKENS` is remembered (default: `30`), so a migration or an import is noticed without a restart. |
+| `TEMP_TABLES` | `on` (default) or `off`: the objects of a node that takes part in a relation go into an indexed temporary table before the relations are joined. The same rows come back either way; see "Speed". |
+| `TEMP_BUFFERS` | PostgreSQL's `temp_buffers` of each pooled connection, memory the temporary tables may use before they spill to disk (default: `128MB`; used only as far as needed). |
 
 > **🔒 Security Note:** Store sensitive information in a `.env` file. Never commit secrets to version control.
 
@@ -158,6 +162,31 @@ A relation's `value` and a cluster's `maxDistance` are read by one parser (`pars
   box `[min lon, min lat, max lon, max lat]`, also across the date line (longitudes beyond ±180
   are wrapped). Objects count when their geometry intersects it. Its size, checked against
   `MAX_AREA`, is measured on the spheroid.
+
+### Speed
+
+The same search gives the same rows with every setting below; only the time differs
+(`app/tests/test_speed_cap_speed.py` runs the searches with the settings on and off and compares the ids).
+
+- **`=` from an index** (`TAG_TOKENS`). `=` on an ordinary key is case-insensitive and matches one value
+  of a `;` list, so a plain jsonb containment would miss `cuisine=Italian` and `italian;pizza`.
+  `sql/speed.sql` of the import repository (`SPOT-osm2pgsql-docker`; a copy in `app/tests/data/`)
+  creates `spot_tag_tokens(tags)`, every tag as lower-case `key<chr(1)>value` plus each item of a `;`
+  list, and a GIN index on it per table; `=` becomes `spot_tag_tokens(tags) @> ARRAY[...]`. `***any***`
+  (`tags ? key`) keeps the GIN index on `tags` of the import. `auto` looks in the database whether every
+  table the view reads has the index, so the service can be deployed before or after the migration and
+  survives a reimport (a reimport without `sql/speed.sql` falls back to the plain test).
+- **`~` from a trigram index.** The contains test is `lower(regexp_replace(tags->>key, '[^[:alnum:]]', '',
+  'g')) LIKE '%text%'`, the expression the pg_trgm indexes of `sql/speed.sql` cover (keys `name`, `brand`,
+  `short_name`, `name:en`, `int_name`, `official_name`, `addr:street`; another key is a scan, as before).
+  A text shorter than three characters cannot use a trigram index.
+- **Temporary tables** (`TEMP_TABLES`). A node that takes part in a relation is selected once into a
+  temporary table with a GiST index on the geometry its relations read, and `ANALYZE`d, before the
+  relations are joined, all in one transaction under one `TIMEOUT` (each statement gets what is left).
+  `/get-pg-query` still returns the single query without them.
+- **The cut is made in each set's branch** (`LIMIT MAX_NODES_PER_SET + 1`), not by numbering every row
+  afterwards; which rows a cut set keeps was arbitrary and is.
+- **The search outline is simplified once** per request (in the size check) and sent as a constant.
 
 ### Errors
 

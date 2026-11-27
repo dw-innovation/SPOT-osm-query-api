@@ -6,6 +6,14 @@ from ..edge_distance import distance_to_edge, edge_margin_sql
 
 
 def construct_nwr_cte(node):
+    """The node's CTE: `<id> AS (<its query>)`; see `construct_nwr_query` for what it selects."""
+    return sql.SQL("{set_id} AS ({query})").format(
+        set_id=sql.Identifier(str(node.get("id", 0))),
+        query=construct_nwr_query(node),
+    )
+
+
+def construct_nwr_query(node):
     """
     Constructs a SQL Common Table Expression (CTE) to select and transform
     Node/Way/Relation (NWR) data from an OSM-derived table based on given filters.
@@ -59,9 +67,4 @@ def construct_nwr_cte(node):
                      if distance_to_edge() else sql.SQL("")),
     )
 
-    cte = sql.SQL("{set_id} AS ({query})").format(
-        set_id=sql.Identifier(str(set_id)),
-        query=query
-    )
-
-    return cte
+    return query

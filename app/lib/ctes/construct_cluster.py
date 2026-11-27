@@ -8,6 +8,14 @@ from psycopg2 import sql
 
 
 def construct_cluster_cte(node):
+    """The node's CTE: `<id> AS (<its query>)`; see `construct_cluster_query` for what it selects."""
+    return sql.SQL("{set_id} AS ({q})").format(
+        set_id=sql.Identifier(str(node.get("id", "id"))),
+        q=construct_cluster_query(node),
+    )
+
+
+def construct_cluster_query(node):
     """
     Constructs a SQL Common Table Expression (CTE) that performs spatial clustering
     using the DBSCAN algorithm on OSM features.
@@ -125,9 +133,4 @@ def construct_cluster_cte(node):
         edge_margin=sql.SQL(",\n            0::float AS edge_margin") if distance_to_edge() else sql.SQL(""),
     )
 
-    cte = sql.SQL("{set_id} AS ({q})").format(
-        set_id=sql.Identifier(str(set_id)),
-        q=query,
-    )
-
-    return cte
+    return query

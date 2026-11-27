@@ -27,6 +27,7 @@ from lib.database import initialize_connection_pool, get_db, close_db
 from lib.imr_schema import check_draft, check_resolved, error_message
 import lib.constructor as constructor
 from lib.edge_distance import default_widths
+from lib.speed import temp_tables_enabled
 from lib.construct_relations import get_max_nodes_per_set
 from collections import Counter
 from lib.timer import Timer
@@ -362,7 +363,7 @@ def run_spot_query_route():
     Process:
         1) Validate input JSON (the resolved form of schemas/imr.v1.json + custom checks).
         2) Clean query, set area, and verify area surface (via `check_area_surface`).
-        3) Construct the SQL query from the graph.
+        3) Construct the SQL from the graph (`constructor.construct_plan`: temporary tables and a query).
         4) Apply statement timeout from TIMEOUT env var and execute the query.
         5) Transform rows to GeoJSON; compute set stats; include timing checkpoints.
 
@@ -408,7 +409,7 @@ def run_spot_query_route():
         timer.add_checkpoint("area_setting")
         check_area_surface(db)
 
-        query = constructor.construct_query_from_graph(cleaned_spot_query)
+        setup, query = constructor.construct_plan(cleaned_spot_query, temp_tables=temp_tables_enabled())
 
         timer.add_checkpoint("query_construction")
 
@@ -416,11 +417,22 @@ def run_spot_query_route():
         timeout = int(os.getenv("TIMEOUT", 20000))
         cursor.execute("SET statement_timeout = %s", (timeout,))
         db.commit()
-        cursor.execute(query)
+        if setup:
+            # the temporary tables of the related nodes, then the query, in one transaction that
+            # shares one time limit: each statement gets what is left of it
+            deadline = time.monotonic() + timeout / 1000
+            for statement in [*setup, query]:
+                remaining = max(1, int((deadline - time.monotonic()) * 1000))
+                cursor.execute(f"SET LOCAL statement_timeout = {remaining}")
+                cursor.execute(statement)
+        else:
+            cursor.execute(query)
         timer.add_checkpoint("query_execution")
 
         # Fetch all results as a list of dictionaries
         results = [dict(record) for record in cursor]
+        if setup:
+            db.rollback()   # ends the transaction: the temporary tables go with it
 
         # The query returns at most max_nodes_per_set + 1 rows per set; the
         # extra row only signals that a set exceeded the limit.
@@ -449,7 +461,7 @@ def run_spot_query_route():
         response = {
             "results": geojson,
             **(
-                {"query": query.as_string(cursor)}
+                {"query": ";\n".join(statement.as_string(cursor) for statement in [*setup, query])}
                 if environment == "development"
                 else {}
             ),

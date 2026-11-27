@@ -14,7 +14,7 @@ class AreaInvalidError(Exception):
     pass
 
 
-def construct_search_area_geometry():
+def construct_search_area_geometry(from_geojson=False):
     """
     Builds the SQL expression for the search area of the current request,
     either a bounding box or a GeoJSON geometry, in WGS84 (SRID 4326) like the
@@ -25,6 +25,11 @@ def construct_search_area_geometry():
 
     Returns:
         psycopg2.sql.Composed: A SQL expression evaluating to the area geometry.
+
+    Args:
+        from_geojson (bool): Build the outline from its GeoJSON even when `check_area_surface` has
+            already made the simplified outline once (`g.area["search_area_hex"]`, which is used
+            otherwise: one parse and one simplification per request instead of one per node).
 
     Raises:
         AreaInvalidError: If the area type is unknown or the area is malformed.
@@ -60,6 +65,8 @@ def construct_search_area_geometry():
         # a self-intersecting outline, and NULL for an area smaller than the
         # tolerance, which made such a search silently return nothing.
         if area_type == "area":
+            if g.area.get("search_area_hex") and not from_geojson:
+                return sql.SQL("{}::geometry").format(sql.Literal(g.area["search_area_hex"]))
             return sql.SQL(
                 "ST_SetSRID(ST_SimplifyPreserveTopology(ST_GeomFromGeoJSON({searchAreaGeometry}), 0.001), 4326)"
             ).format(

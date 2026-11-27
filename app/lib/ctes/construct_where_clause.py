@@ -2,6 +2,7 @@ import re
 from psycopg2 import sql
 
 from ..utils import LENGTH_KEYS, filter_value, is_any
+from ..speed import tag_tokens_ready
 from .construct_search_area import construct_search_area_filter
 
 def construct_cte_where_clause(filters):
@@ -28,6 +29,16 @@ def construct_cte_where_clause(filters):
         return ""
 
     where_filters = [construct_filter(f) for f in filters]
+    if tag_tokens_ready():
+        # Every "=" a second time, from the GIN index on the tokens (`equal_value_sql`), as separate
+        # conditions after the plain ones. Each token test says what its plain test says, so the
+        # rows do not change; PostgreSQL runs the cheaper conditions first, so a plan that reads the
+        # rows of the area first (it often thinks an area holds one row) runs the token function
+        # (about 80 us a row) only on rows that already match, while a plan that starts from the
+        # index never runs it on the rows it fetches.
+        where_filters += [indexed for indexed, plain in
+                          ((construct_filter(f, tokens=True), p) for f, p in zip(filters, where_filters))
+                          if indexed != plain]
     where_filters.insert(0, construct_search_area_filter())
 
     return sql.SQL(" AND ").join(where_filters)
@@ -77,9 +88,13 @@ def contains_text_sql(key, value):
     cleaned = sql.SQL("lower(regexp_replace({value}, {ignored}, '', 'g'))").format(
         value=sql.Literal(text), ignored=sql.Literal(IGNORED_IN_NAMES_SQL)
     )
+    # LIKE on the cleaned text, not strpos: the same test (the cleaned value holds letters and digits
+    # only, so no "%" or "_" in it is a wildcard), and the form a pg_trgm index on the same
+    # expression answers (sql/speed.sql of the import repository). A missing tag gives NULL, which a
+    # WHERE reads as "no", so there is no COALESCE: it would hide the expression from the index.
     return sql.SQL(
         "(CASE WHEN {cleaned} = '' THEN {as_written} ELSE"
-        " COALESCE(strpos(lower(regexp_replace(tags->>{key}, {ignored}, '', 'g')), {cleaned}) > 0, FALSE) END)"
+        " lower(regexp_replace(tags->>{key}, {ignored}, '', 'g')) LIKE '%' || {cleaned} || '%' END)"
     ).format(cleaned=cleaned, as_written=as_written, key=sql.Literal(key), ignored=sql.Literal(IGNORED_IN_NAMES_SQL))
 
 
@@ -176,23 +191,30 @@ def number_tag_sql(key):
     )
 
 
-def equal_value_sql(key, value):
+def equal_value_sql(key, value, tokens=False):
     """The tag equals the value, in any case, or one of the values of a ";" list equals it.
 
     OSM writes several values of one key with ";" ("cuisine=italian;pizza"), so a restaurant
     with "italian;pizza" is an Italian restaurant; and "=" used to be case-sensitive, so
     "cuisine=Italian" was not "italian". Spaces around a ";" do not count.
+
+    With `tokens`, the same test as a condition the GIN index on `spot_tag_tokens(tags)` answers.
     """
-    tag = sql.SQL("lower(tags->>{key})").format(key=sql.Literal(key))
     # lowered by PostgreSQL like the tag: Python folds "İ" and a final "Σ" differently
     wanted = sql.SQL("lower({value})").format(value=sql.Literal(str(value)))
+    if tokens:
+        # the same test from the GIN index on the tokens (sql/speed.sql): every tag as lower-case
+        # "key<chr(1)>value", and every item of a ";" list as well
+        return sql.SQL("spot_tag_tokens(tags) @> ARRAY[{key} || chr(1) || {wanted}]").format(
+            key=sql.Literal(key), wanted=wanted)
+    tag = sql.SQL("lower(tags->>{key})").format(key=sql.Literal(key))
     return sql.SQL(
         "({tag} = {wanted} OR (strpos({tag}, ';') > 0 AND {wanted} = ANY("
         "regexp_split_to_array({tag}, {separator}))))"
     ).format(tag=tag, wanted=wanted, separator=sql.Literal("[[:space:]]*;[[:space:]]*"))
 
 
-def construct_filter(filter):
+def construct_filter(filter, tokens=False):
     """
     Recursively constructs a SQL condition from a filter dictionary.
 
@@ -213,7 +235,7 @@ def construct_filter(filter):
           (`filter_value`, which raises SpotQueryError for a value it cannot convert).
         - Translates `***any***` (in any case) to `tags ? key` (tag presence), before any conversion.
         - "=" on any other key compares in any case and matches one value of a ";" list
-          (`equal_value_sql`).
+          (`equal_value_sql`; with `tokens` from the token index, see `construct_cte_where_clause`).
         - A length key (height, width, length) with "=" or "~" compares the tag's value in
           metres (`length_tag_sql`) with the value in metres, within a millimetre.
         - "<" and ">" compare the tag in metres for a length key, as a plain number
@@ -224,12 +246,12 @@ def construct_filter(filter):
     """
     if "and" in filter:
         return sql.SQL("({})").format(
-            sql.SQL(" AND ").join([construct_filter(f) for f in filter["and"]])
+            sql.SQL(" AND ").join([construct_filter(f, tokens) for f in filter["and"]])
         )
 
     if "or" in filter:
         return sql.SQL("({})").format(
-            sql.SQL(" OR ").join([construct_filter(f) for f in filter["or"]])
+            sql.SQL(" OR ").join([construct_filter(f, tokens) for f in filter["or"]])
         )
 
     key = filter.get("key", "key")
@@ -262,6 +284,6 @@ def construct_filter(filter):
         )
 
     else:
-        sql_template = equal_value_sql(key, value)
+        sql_template = equal_value_sql(key, value, tokens)
 
     return sql_template

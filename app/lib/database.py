@@ -48,6 +48,9 @@ def initialize_connection_pool(database_config):
         port=database_config["port"],
         database=database_config["name"],
         connect_timeout=int(os.getenv("DATABASE_CONNECT_TIMEOUT", "10")),
+        # room for the temporary tables of one search in memory (`TEMP_BUFFERS`, per connection, used
+        # only as far as needed); a larger table than that is written to disk, slower, never wrong
+        options=f"-c temp_buffers={os.getenv('TEMP_BUFFERS', '128MB')}",
         keepalives=1,
         keepalives_idle=30,
         keepalives_interval=10,

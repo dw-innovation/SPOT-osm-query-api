@@ -573,6 +573,16 @@ def calculate_area_size(db) -> float:
     # edges cut into pieces of at most 1° first: as geography an edge is a great circle, so a
     # box's long east-west edges took the short way round (a box the whole width wide measured
     # 0 km², one 180° wide failed with "Antipodal edge detected"); small outlines are unchanged
+    if g.area["type"] == "area":
+        # the simplified outline the search tests against, made once here and written into the query as
+        # a constant (EWKB in hex): it used to be parsed and simplified again for every node's CTE
+        query = sql.SQL(
+            "SELECT ST_Area(ST_Segmentize(({area}), 1)::geography),"
+            " encode(ST_AsEWKB({search_area}), 'hex')"
+        ).format(area=area, search_area=construct_search_area_geometry(from_geojson=True))
+        cursor.execute(query)
+        size, g.area["search_area_hex"] = cursor.fetchone()
+        return size
     query = sql.SQL("SELECT ST_Area(ST_Segmentize(({area}), 1)::geography)").format(area=area)
     cursor.execute(query)
 

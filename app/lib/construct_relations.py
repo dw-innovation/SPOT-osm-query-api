@@ -222,6 +222,19 @@ def construct_matched_query(group, id_to_name, id_to_alias):
     )
 
 
+def edge_kinds(spot_query):
+    """{node id: the kinds of edge ("distance", "contains") it is on}, for the nodes that have edges.
+
+    The indexes a node needs when its objects are put in a temporary table (`lib/constructor.py`):
+    "distance" reads `transformed_geom`, "contains" reads `geom`.
+    """
+    kinds = defaultdict(set)
+    for edge in spot_query.get("edges", []) or []:
+        for end in (edge.get("source"), edge.get("target")):
+            kinds[end].add(edge.get("type"))
+    return kinds
+
+
 def construct_relations(spot_query):
     """Build the SQL that relates the node CTEs of a graph and selects the result.
 
@@ -347,9 +360,15 @@ def construct_relations(spot_query):
 
         final_queries.append(query_part)
 
-    # Combine all SQL queries using UNION ALL
-    union = sql.SQL(" UNION ALL ").join(final_queries)
-
+    # Each set is cut where it is made, not afterwards: with a LIMIT inside every branch PostgreSQL
+    # stops reading a set at MAX_NODES_PER_SET + 1 rows, instead of numbering every row of every set
+    # (ROW_NUMBER() OVER (PARTITION BY set_name)) and keeping the first ones. Node names are unique,
+    # so a branch is a set. Which rows a cut set keeps was arbitrary before and still is.
+    limit = sql.Literal(get_max_nodes_per_set() + 1)
+    union = sql.SQL(" UNION ALL ").join(
+        sql.SQL("(SELECT * FROM ({query}) AS branch LIMIT {limit})").format(query=query_part, limit=limit)
+        for query_part in final_queries
+    )
     final_query = sql.SQL(
         """
             SELECT
@@ -358,17 +377,6 @@ def construct_relations(spot_query):
                 limited.geom,
                 limited.tags,
                 limited.primitive_type
-            FROM (
-                SELECT
-                    subquery.set_name,
-                    subquery.osm_ids,
-                    subquery.geom,
-                    subquery.tags,
-                    subquery.primitive_type,
-                    ROW_NUMBER() OVER (PARTITION BY subquery.set_name) AS row_num
-                FROM ({query}) AS subquery
-            ) AS limited
-            WHERE limited.row_num <= {limit};"""
-    ).format(query=union, limit=sql.Literal(get_max_nodes_per_set() + 1))
-
+            FROM ({query}) AS limited;"""
+    ).format(query=union)
     return ctes, final_query
