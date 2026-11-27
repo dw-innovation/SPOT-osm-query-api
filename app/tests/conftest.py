@@ -1,4 +1,9 @@
-"""Settings for importing the app without a database (the DB-backed harness comes later)."""
+"""Settings for importing the app, a client without a database, and one with a throw-away PostGIS.
+
+`client` stubs the database: for the checks that come before any query. `db_client` runs the
+routes on a real PostGIS database with invented features (`tests/pg_fixture.py`); its tests
+are skipped unless QUERY_API_TEST_DB names a server where they may create a database.
+"""
 
 import os
 import sys
@@ -45,3 +50,35 @@ BOX = {"type": "bbox", "bbox": [7.09, 50.73, 7.11, 50.74]}
 POLYGON = {"type": "area", "value": "Invented Town",
            "geometry": {"type": "Polygon", "coordinates": [[[7.09, 50.73], [7.11, 50.73], [7.11, 50.74],
                                                            [7.09, 50.74], [7.09, 50.73]]]}}
+
+
+@pytest.fixture(scope="session")
+def test_database():
+    """The connection settings of a throw-away database with the invented features."""
+    from tests import pg_fixture
+
+    dsn = pg_fixture.admin_dsn()
+    if not dsn:
+        pytest.skip(f"set {pg_fixture.ENV} to run the DB-backed tests (README, Tests)")
+    name, config = pg_fixture.create(dsn)
+    yield config
+    from lib import database
+
+    if database.db_pool is not None:
+        database.db_pool.closeall()
+        database.db_pool = None
+    pg_fixture.drop(dsn, name)
+
+
+@pytest.fixture
+def db_client(test_database, monkeypatch):
+    """A test client whose routes run on the throw-away database, through the app's own pool."""
+    import app as app_module
+    from lib import database
+
+    if database.db_pool is None:
+        database.initialize_connection_pool(test_database)
+    monkeypatch.setattr(app_module, "initialize_connection_pool", lambda config: None)
+    monkeypatch.setenv("TABLE_VIEW", "planet")
+    app_module.app.config["TESTING"] = True
+    return app_module.app.test_client()

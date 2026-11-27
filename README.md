@@ -45,6 +45,8 @@ docker run -p 5000:5000 \
 | `DATABASE_PORT` | Port for the DB connection. |
 | `JWT_SECRET` | **Secret**: Secret used for API auth via JWT. |
 | `PORT` | Port to expose the API on (default: `5000`). |
+| `MAX_AREA` | Largest search area in km² (default: `5000`). |
+| `TIMEOUT` | Statement timeout of a query in ms. |
 | `MAX_NODES_PER_SET` | Maximum number of result nodes returned per set/subquery; exceeding sets are truncated and flagged with a warning (default: `500`). |
 
 > **🔒 Security Note:** Store sensitive information in a `.env` file. Never commit secrets to version control.
@@ -83,7 +85,32 @@ Fields the services add for display (`display_name` on nodes, `spatial_term` on 
 the schema; other extra fields are allowed and ignored. The NLP API, the frontend, the chat API and
 the end-to-end benchmark keep byte-identical copies with a drift check, so change the file here
 first and copy it on. A change that rejects what the previous version accepted gets a new version
-(`$id` and file name). Tests: `cd app && python -m pytest tests` (no database needed).
+(`$id` and file name).
+
+### Tests
+
+From `app/` (the pinned `psycopg2` needs `pg_config` to build; `psycopg2-binary` of the same
+version works for the tests):
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest tests
+```
+
+Without a database this runs the schema, the checks and the error answers; the tests that run
+queries are skipped. They need a PostGIS server where they may create a database: each run
+creates `spot_qa_test_<random>`, fills a `planet` table with a few invented features
+(`tests/pg_fixture.py`) and drops it at the end.
+
+```bash
+URL=$(scripts/test-db.sh up)          # a throw-away PostGIS in Docker, data in memory
+QUERY_API_TEST_DB=$URL python -m pytest tests
+scripts/test-db.sh down
+```
+
+`QUERY_API_TEST_DB` may also point at any other PostGIS server (a libpq URL to its `postgres`
+database). The DB-backed tests include the end-to-end benchmark's 165 gold IMRs
+(`tests/data/gold_imrs.jsonl`): each must validate, build and run.
 
 ### Authentication
 

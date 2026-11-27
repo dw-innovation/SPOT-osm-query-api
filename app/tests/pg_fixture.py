@@ -1,0 +1,107 @@
+"""A throw-away PostGIS database with a few invented features, for the DB-backed tests.
+
+`QUERY_API_TEST_DB` names a PostgreSQL server with PostGIS where the tests may create a
+database (a libpq URL, e.g. postgresql://postgres:test@127.0.0.1:55434/postgres; see
+`scripts/test-db.sh` for a throw-away server in Docker). Each test session creates its own
+database `spot_qa_test_<random>`, fills a `planet` table with the features below (the columns
+the API reads: node_id, primitive_type, tags, geom), and drops the database at the end. Without
+the variable the DB-backed tests are skipped.
+
+The features are invented, in an empty square of about 1.4 x 1.1 km (lon 7.000-7.020,
+lat 50.000-50.010, UTM zone 32N). At this latitude 0.001 degrees of longitude are about 71.7 m,
+0.001 degrees of latitude about 111.2 m.
+"""
+
+import json
+import os
+import uuid
+
+import psycopg2
+from psycopg2 import sql
+from psycopg2.extensions import make_dsn, parse_dsn
+
+ENV = "QUERY_API_TEST_DB"
+
+BOX = [7.000, 50.000, 7.020, 50.010]
+
+# The western half of the square only (lon 7.000-7.010): cafe 102 and 103 lie outside it.
+WEST = {"type": "Polygon", "coordinates": [[[7.000, 50.000], [7.010, 50.000], [7.010, 50.010],
+                                            [7.000, 50.010], [7.000, 50.000]]]}
+
+
+def square(lon, lat, size=0.0005):
+    return (f"POLYGON(({lon} {lat}, {lon + size} {lat}, {lon + size} {lat + size}, "
+            f"{lon} {lat + size}, {lon} {lat}))")
+
+
+# (primitive_type, node_id, tags, WKT)
+FEATURES = [
+    # cafes: 101 west, 102 east, 103 north-centre; 109 outside the square
+    ("node", 101, {"amenity": "cafe", "name": "Testcafe Eins"}, "POINT(7.0050 50.0050)"),
+    ("node", 102, {"amenity": "cafe", "name": "Zweites Cafe"}, "POINT(7.0150 50.0050)"),
+    ("node", 103, {"amenity": "cafe"}, "POINT(7.0105 50.0080)"),
+    ("node", 109, {"amenity": "cafe"}, "POINT(7.0500 50.0500)"),
+    # a pharmacy about 73 m east of cafe 101, and about 640 m from cafe 102
+    ("node", 201, {"amenity": "pharmacy"}, "POINT(7.0060 50.0050)"),
+    # three benches about 10 m apart, and one alone
+    ("node", 301, {"amenity": "bench"}, "POINT(7.01200 50.00200)"),
+    ("node", 302, {"amenity": "bench"}, "POINT(7.01214 50.00200)"),
+    ("node", 303, {"amenity": "bench"}, "POINT(7.01228 50.00205)"),
+    ("node", 304, {"amenity": "bench"}, "POINT(7.01800 50.00900)"),
+    # buildings with heights
+    ("way", 401, {"building": "yes", "height": "12"}, square(7.0140, 50.0030)),
+    ("way", 402, {"building": "yes", "height": "25"}, square(7.0160, 50.0030)),
+    # a park with a playground inside, and a playground outside it
+    ("way", 501, {"leisure": "park", "name": "Invented Park"},
+     "POLYGON((7.002 50.002, 7.004 50.002, 7.004 50.004, 7.002 50.004, 7.002 50.002))"),
+    ("node", 601, {"leisure": "playground"}, "POINT(7.0030 50.0030)"),
+    ("node", 602, {"leisure": "playground"}, "POINT(7.0080 50.0030)"),
+]
+
+
+def admin_dsn():
+    return os.environ.get(ENV)
+
+
+def create(dsn):
+    """Create the database and fill it. Returns its connection settings for the app's pool."""
+    name = f"spot_qa_test_{uuid.uuid4().hex[:10]}"
+    admin = psycopg2.connect(dsn, connect_timeout=10)
+    admin.autocommit = True
+    with admin.cursor() as cursor:
+        cursor.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    admin.close()
+
+    test_dsn = make_dsn(dsn, dbname=name)
+    connection = psycopg2.connect(test_dsn, connect_timeout=10)
+    with connection, connection.cursor() as cursor:
+        cursor.execute("CREATE EXTENSION IF NOT EXISTS postgis")
+        cursor.execute(
+            "CREATE TABLE planet (node_id bigint, primitive_type text, tags jsonb,"
+            " geom geometry(Geometry, 4326))"
+        )
+        for primitive_type, node_id, tags, wkt in FEATURES:
+            cursor.execute(
+                "INSERT INTO planet VALUES (%s, %s, %s, ST_GeomFromText(%s, 4326))",
+                (node_id, primitive_type, json.dumps(tags), wkt),
+            )
+        cursor.execute("CREATE INDEX ON planet USING gist (geom)")
+        cursor.execute("ANALYZE planet")
+    connection.close()
+
+    parts = parse_dsn(test_dsn)
+    return name, {
+        "name": name,
+        "user": parts.get("user"),
+        "password": parts.get("password"),
+        "host": parts.get("host", "127.0.0.1"),
+        "port": parts.get("port", "5432"),
+    }
+
+
+def drop(dsn, name):
+    admin = psycopg2.connect(dsn, connect_timeout=10)
+    admin.autocommit = True
+    with admin.cursor() as cursor:
+        cursor.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+    admin.close()
