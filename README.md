@@ -68,6 +68,23 @@ Input: Accepts POST requests with the intermediate representation (minimized ver
 
 Output: Returns the result in GeoJSON format along with statistics.
 
+### The IMR schema
+
+`app/schemas/imr.v1.json` is the contract for the queries this API takes (JSON Schema, draft 07),
+in two forms:
+
+- the schema's root: what `/run-spot-query` and `/get-pg-query` accept. The area is resolved: a
+  GeoJSON `geometry` for `type: area`, the `bbox` (4 numbers) for `type: bbox`;
+- `definitions.Draft`: what `/validate-spot-query` accepts, the form the NLP API and the
+  frontend's chat conversion produce before the frontend resolves the area (an area by name, a
+  bbox area without its box, no nodes for an answer with nothing to search).
+
+Fields the services add for display (`display_name` on nodes, `spatial_term` on edges) are part of
+the schema; other extra fields are allowed and ignored. The NLP API, the frontend, the chat API and
+the end-to-end benchmark keep byte-identical copies with a drift check, so change the file here
+first and copy it on. A change that rejects what the previous version accepted gets a new version
+(`$id` and file name). Tests: `cd app && python -m pytest tests` (no database needed).
+
 ### Authentication
 
 All endpoints require a valid JWT token for authentication. The token should be included in the `Authorization` header of each request in the following format:

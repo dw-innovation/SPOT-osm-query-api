@@ -1,0 +1,47 @@
+"""Settings for importing the app without a database (the DB-backed harness comes later)."""
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+APP_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP_DIR))
+
+for name, value in {
+    "DATABASE_NAME": "invented", "DATABASE_USER": "invented", "DATABASE_PASSWORD": "invented",
+    "DATABASE_HOST": "127.0.0.1", "DATABASE_PORT": "9", "TABLE_VIEW": "planet",
+    "JWT_SECRET": "invented-secret", "TIMEOUT": "1000", "AUTH_ENABLED": "false",
+}.items():
+    os.environ.setdefault(name, value)
+
+
+class _NoDatabase:
+    """Stands in for the connection: any use beyond opening a cursor fails the test."""
+
+    def cursor(self, *args, **kwargs):
+        return object()
+
+
+@pytest.fixture
+def client(monkeypatch):
+    """A test client whose routes never reach a database: the checks under test come first."""
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "initialize_connection_pool", lambda config: None)
+    monkeypatch.setattr(app_module, "get_db", lambda: _NoDatabase())
+    app_module.app.config["TESTING"] = True
+    return app_module.app.test_client()
+
+
+CAFE = {"id": 0, "type": "nwr", "name": "cafe",
+        "filters": [{"or": [{"key": "amenity", "operator": "=", "value": "cafe"}]}]}
+PHARMACY = {"id": 1, "type": "nwr", "name": "pharmacy",
+            "filters": [{"or": [{"key": "amenity", "operator": "=", "value": "pharmacy"}]}]}
+BENCHES = {"id": 0, "type": "cluster", "name": "bench", "minPoints": 3, "maxDistance": "50 m",
+           "filters": [{"or": [{"key": "amenity", "operator": "=", "value": "bench"}]}]}
+BOX = {"type": "bbox", "bbox": [7.09, 50.73, 7.11, 50.74]}
+POLYGON = {"type": "area", "value": "Invented Town",
+           "geometry": {"type": "Polygon", "coordinates": [[[7.09, 50.73], [7.11, 50.73], [7.11, 50.74],
+                                                           [7.09, 50.74], [7.09, 50.73]]]}}

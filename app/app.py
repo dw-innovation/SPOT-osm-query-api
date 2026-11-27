@@ -1,10 +1,9 @@
-import json
 import os
 import time
 from datetime import datetime
 from flask import Flask, request, jsonify, g
 from flask_cors import CORS
-from jsonschema import validate as validate_json_schema, exceptions
+from jsonschema import exceptions
 import psycopg2
 from psycopg2 import DatabaseError, ProgrammingError, InterfaceError, OperationalError
 from psycopg2.extensions import QueryCanceledError
@@ -20,6 +19,7 @@ from lib.utils import (
     clean_spot_query,
 )
 from lib.database import initialize_connection_pool, get_db, close_db
+from lib.imr_schema import check_draft, check_resolved
 import lib.constructor as constructor
 from lib.construct_relations import get_max_nodes_per_set
 from collections import Counter
@@ -76,8 +76,6 @@ DATABASE = {
 JWT_SECRET = os.getenv("JWT_SECRET")
 AUTH_ENABLED = os.getenv("AUTH_ENABLED", "false").lower() in ["true", "1", "yes"]
 
-with open("./schemas/spot_query.json", "r") as file:
-    schema = json.load(file)
 
 @app.before_first_request
 def setup():
@@ -190,8 +188,9 @@ def validate_spot_query_route():
     Validate a spot query JSON payload against the JSON Schema and custom rules.
 
     Expects:
-        JSON body matching ./schemas/spot_query.json plus extra semantic checks
-        applied by `validate_spot_query`.
+        JSON body matching the draft form of ./schemas/imr.v1.json (the area may still be a
+        name, or a bbox area without its box) plus extra semantic checks applied by
+        `validate_spot_query`.
 
     Returns:
         (flask.Response, int): 200 with {"status":"success"} on success;
@@ -200,7 +199,7 @@ def validate_spot_query_route():
     data = request.json
 
     try:
-        validate_json_schema(data, schema)
+        check_draft(data)
         validate_spot_query(data)
 
         return jsonify({"status": "success"}), 200
@@ -218,7 +217,7 @@ def get_spot_query_route():
     Build and return the generated PostgreSQL query for a valid spot query.
 
     Process:
-        1) Validate input JSON (schema + custom checks).
+        1) Validate input JSON (the resolved form of schemas/imr.v1.json + custom checks).
         2) Clean the spot query.
         3) Set/derive the search area in Flask `g`.
         4) Construct the SQL using `constructor.construct_query_from_graph`.
@@ -237,7 +236,7 @@ def get_spot_query_route():
     cursor = db.cursor(cursor_factory=psycopg2.extras.DictCursor)
 
     try:
-        validate_json_schema(data, schema)
+        check_resolved(data)
         validate_spot_query(data)
     except (exceptions.ValidationError, ValueError) as e:
         print(e)
@@ -282,7 +281,7 @@ def run_spot_query_route():
     Execute a validated spot query and return results as GeoJSON along with metadata.
 
     Process:
-        1) Validate input JSON (schema + custom checks).
+        1) Validate input JSON (the resolved form of schemas/imr.v1.json + custom checks).
         2) Clean query, set area, and verify area surface (via `check_area_surface`).
         3) Construct the SQL query from the graph.
         4) Apply statement timeout from TIMEOUT env var and execute the query.
@@ -309,7 +308,7 @@ def run_spot_query_route():
     db = get_db()
 
     try:
-        validate_json_schema(data, schema)
+        check_resolved(data)
         validate_spot_query(data)
 
     except (exceptions.ValidationError, ValueError) as e:
