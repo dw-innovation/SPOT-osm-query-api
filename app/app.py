@@ -349,7 +349,7 @@ def run_spot_query_route():
                 e.g. "invalidDistance: ..."),
                 "areaNotResolved: ..." for an area without its outline or box,
             422 areaInvalid,
-            408 queryTimeout (QueryCanceledError),
+            504 queryTimeout (QueryCanceledError; it was a 408, which clients may retry at once),
             400 valueError,
             500 database exceptions; anything else a JSON 500 internalError.
     """
@@ -463,10 +463,13 @@ def run_spot_query_route():
         response = {
             "status": "error",
             "errorType": "queryTimeout",
+            "message": "queryTimeout: the query ran longer than the time limit; try a smaller area or fewer objects",
             "timing": timer.get_all_checkpoints(),
         }
 
-        return jsonify(response), 408
+        # 504, not 408: a 408 says the client was too slow to send its request, and some
+        # clients and proxies repeat the request at once, running the same slow query again
+        return jsonify(response), 504
 
     except ValueError as e:
         timer.add_checkpoint("error")

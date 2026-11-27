@@ -125,7 +125,7 @@ Every answer is JSON. A failure has `{"status": "error", "errorType", "message"}
 |--------|-------------|------|
 | 400 | `spot_queryInvalid` | The query does not fit the schema, or a check after it fails: duplicate node names or ids, a broken edge, a node without filters, or a value the query cannot convert. The message starts with a code, e.g. `duplicateNodeNames` or `invalidDistance: '5 minutes' is a travel time; SPOT searches by distance (m, km, ft, mi) (the distance between 'cafe' and 'pharmacy')`. `/validate-spot-query` runs the same checks, so what validates also builds. |
 | 422 | `areaInvalid` | The area cannot be read, or is larger than `MAX_AREA` (message `areaExceedsLimit`). |
-| 408 | `queryTimeout` | The query ran longer than `TIMEOUT` ms. |
+| 504 | `queryTimeout` | The query ran longer than `TIMEOUT` ms (a 408 before Lodestar). |
 | 400, 404, 405 | `badRequest`, `notFound`, `methodNotAllowed` | A body that is not JSON, an unknown route, a wrong method. |
 | 500 | (the database's error) | The database failed. |
 | 500 | `internalError` | A bug: the traceback is logged, the answer says no more. |
