@@ -19,9 +19,10 @@ from lib.utils import (
     validate_spot_query,
     clean_spot_query,
     unwrap_area_feature,
+    check_area_resolved,
 )
 from lib.database import initialize_connection_pool, get_db, close_db
-from lib.imr_schema import check_draft, check_resolved
+from lib.imr_schema import check_draft, check_resolved, error_message
 import lib.constructor as constructor
 from lib.construct_relations import get_max_nodes_per_set
 from collections import Counter
@@ -242,7 +243,7 @@ def validate_spot_query_route():
     except (exceptions.ValidationError, ValueError) as e:
         return (
             jsonify(
-                {"status": "error", "errorType": "spot_queryInvalid", "message": str(e)}
+                {"status": "error", "errorType": "spot_queryInvalid", "message": error_message(e)}
             ),
             400,
         )
@@ -265,6 +266,8 @@ def get_spot_query_route():
     Errors:
         400 (spot_queryInvalid): The schema or the checks of `validate_spot_query` failed,
             including a value the query cannot convert ("invalidDistance: ...").
+        400 (spot_queryInvalid) "areaNotResolved: ...": an area by name without its outline, a
+            bbox area without its box (`check_area_resolved`).
         422 (areaInvalid): When the area is invalid.
         400 (valueError): A value error while building the query.
         500: Database-related exceptions (InterfaceError, ProgrammingError, DatabaseError,
@@ -275,12 +278,13 @@ def get_spot_query_route():
     cursor = db.cursor(cursor_factory=psycopg2.extras.DictCursor)
 
     try:
+        check_area_resolved(data)
         check_resolved(data)
         validate_spot_query(data)
     except (exceptions.ValidationError, ValueError) as e:
         return (
             jsonify(
-                {"status": "error", "errorType": "spot_queryInvalid", "message": str(e)}
+                {"status": "error", "errorType": "spot_queryInvalid", "message": error_message(e)}
             ),
             400,
         )
@@ -341,7 +345,9 @@ def run_spot_query_route():
               "status": "success"
             }
         Error responses:
-            400 spot_queryInvalid (schema, `validate_spot_query`, e.g. "invalidDistance: ..."),
+            400 spot_queryInvalid (schema "schemaInvalid: ... (at <place>)", `validate_spot_query`,
+                e.g. "invalidDistance: ..."),
+                "areaNotResolved: ..." for an area without its outline or box,
             422 areaInvalid,
             408 queryTimeout (QueryCanceledError),
             400 valueError,
@@ -352,13 +358,14 @@ def run_spot_query_route():
     db = get_db()
 
     try:
+        check_area_resolved(data)
         check_resolved(data)
         validate_spot_query(data)
 
     except (exceptions.ValidationError, ValueError) as e:
         return (
             jsonify(
-                {"status": "error", "errorType": "spot_queryInvalid", "message": str(e)}
+                {"status": "error", "errorType": "spot_queryInvalid", "message": error_message(e)}
             ),
             400,
         )

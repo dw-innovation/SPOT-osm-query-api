@@ -383,6 +383,28 @@ def split_box(bbox):
     return [[west, min_lat, 180.0, max_lat], [-180.0, min_lat, east, max_lat]], center_lon, center_lat
 
 
+def check_area_resolved(spot_query):
+    """Raise SpotQueryError "areaNotResolved: ..." (a 400) unless the area has an outline or a box.
+
+    The frontend looks an area name up (geocodes it) and sends the outline; when that has not
+    happened, the query came with `{"type": "area", "value": "Bonn"}` alone. The API answered
+    "'geometry'" (a KeyError's text: the testers' "geometry" error in Bonn and Athens), since the
+    schema (session 7) a jsonschema dump. A malformed area is left to the schema.
+    """
+    area = spot_query.get("area") if isinstance(spot_query, dict) else None
+    if not isinstance(area, dict):
+        return
+    if area.get("type") == "area" and area.get("geometry") is None:
+        name = area.get("value")
+        raise SpotQueryError(
+            "areaNotResolved",
+            f"the area {name!r} has no outline; look it up (geocode it) and send its geometry, or "
+            "search the map view" if name else "the area has neither a name nor an outline (geometry)",
+        )
+    if area.get("type") == "bbox" and area.get("bbox") in (None, []):
+        raise SpotQueryError("areaNotResolved", "the map view's box (bbox) is missing; send the box of the view")
+
+
 def unwrap_area_feature(spot_query):
     """The query with a GeoJSON Feature (or a FeatureCollection of areas) as its area's outline
     replaced by the geometry, in place; anything else is left for the schema to judge.

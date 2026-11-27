@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 
 from jsonschema import Draft7Validator
-from jsonschema.exceptions import best_match
+from jsonschema.exceptions import ValidationError, best_match
 
 SCHEMA_FILE = Path(__file__).resolve().parent.parent / "schemas" / "imr.v1.json"
 
@@ -47,3 +47,16 @@ def check_resolved(spot_query) -> None:
 def check_draft(spot_query) -> None:
     """Raise jsonschema's ValidationError unless the query is a valid draft."""
     _check(DRAFT, spot_query)
+
+
+def error_message(error) -> str:
+    """The text a 400 answers with: a jsonschema error as one line with its place, any other
+    error (a ValueError with its code first) as it is.
+
+    jsonschema's own text appends the whole failing part of the schema and of the query, many
+    lines the frontend showed to the user as they were.
+    """
+    if isinstance(error, ValidationError):
+        place = "/".join(str(part) for part in error.absolute_path) or "the query"
+        return f"schemaInvalid: {error.message} (at {place})"
+    return str(error)
