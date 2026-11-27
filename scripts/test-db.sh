@@ -18,14 +18,18 @@ URL="postgresql://postgres:${PASSWORD}@127.0.0.1:${PORT}/postgres"
 
 case "${1:-}" in
   up)
+    # on the host network the server listens on the host's loopback only; behind -p it must
+    # listen on the container's own address, which Docker forwards to (not its loopback)
     if [[ "${TEST_DB_NETWORK:-}" == host ]]; then
       network=(--network host)
+      listen=127.0.0.1
     else
       network=(-p "127.0.0.1:${PORT}:${PORT}")
+      listen='*'
     fi
     docker run -d --rm --name "$NAME" "${network[@]}" --tmpfs /var/lib/postgresql/data \
       -e POSTGRES_PASSWORD="$PASSWORD" "$IMAGE" \
-      -c port="$PORT" -c listen_addresses=127.0.0.1 -c fsync=off >/dev/null
+      -c port="$PORT" -c listen_addresses="$listen" -c fsync=off >/dev/null
     for _ in $(seq 60); do
       if docker exec "$NAME" pg_isready -h 127.0.0.1 -p "$PORT" -U postgres >/dev/null 2>&1 \
          && docker exec "$NAME" psql -h 127.0.0.1 -p "$PORT" -U postgres -tAc 'SELECT 1' >/dev/null 2>&1; then
