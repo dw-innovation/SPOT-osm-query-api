@@ -18,7 +18,7 @@ sys.path.insert(0, str(APP_DIR))
 for name, value in {
     "DATABASE_NAME": "invented", "DATABASE_USER": "invented", "DATABASE_PASSWORD": "invented",
     "DATABASE_HOST": "127.0.0.1", "DATABASE_PORT": "9", "TABLE_VIEW": "planet",
-    "JWT_SECRET": "invented-secret", "TIMEOUT": "1000", "AUTH_ENABLED": "false",
+    "SERVICE_TOKEN_SECRET": "invented-secret-0123456789", "TIMEOUT": "1000", "SERVICE_AUTH": "off",
 }.items():
     os.environ.setdefault(name, value)
 

@@ -14,6 +14,7 @@ from shapely.geometry import (
     shape,
 )
 from math import cos, radians
+import psycopg2.errors
 from psycopg2 import sql
 from collections import defaultdict
 import os
@@ -369,6 +370,9 @@ def split_box(bbox):
     width = max_lon - min_lon
     if width >= 360:
         return [[-180.0, min_lat, 180.0, max_lat]], 0.0, center_lat
+    if width == 0 and abs(min_lon) == 180:
+        # both edges on the date line: wrapping read it as the whole width (-180 to 180)
+        raise ValueError("the box has no width: its west and east edges are both on the date line")
     if width < 0:
         # written west edge east of the east edge: the box crosses the date line
         width += 360
@@ -494,6 +498,9 @@ def set_area(data: str) -> None:
         elif type == "area":
             g.area["type"] = "area"
             geometry = data["area"]["geometry"]
+            if not isinstance(geometry, dict) or geometry.get("type") not in ("Polygon", "MultiPolygon"):
+                # a line or a point has no surface: it passed the size limit with 0 km² (QA4)
+                raise ValueError(f"the outline must be a Polygon or MultiPolygon, not {geometry.get('type') if isinstance(geometry, dict) else None!r}")
             g.area["geometry"] = json.dumps(geometry).replace("\\\"", "\"")
 
             polygon = shape(geometry)
@@ -517,7 +524,18 @@ def check_area_surface(db):
     Raises:
         AreaInvalidError: If the area is larger than the allowed maximum.
     """
-    area = calculate_area_size(db)
+    try:
+        area = calculate_area_size(db)
+    except psycopg2.errors.InternalError_ as exc:
+        # PostGIS could not read the outline (a GeoJSON it refuses); the text of its error is not
+        # for the client (QA13), and the outline is the client's to fix
+        print(f"An outline PostGIS could not read: {type(exc).__name__}")
+        db.rollback()
+        raise AreaInvalidError("the outline could not be read as a geometry") from None
+    except psycopg2.errors.DataException as exc:
+        print(f"An outline PostGIS could not read: {type(exc).__name__}")
+        db.rollback()
+        raise AreaInvalidError("the outline could not be read as a geometry") from None
 
     area_sqkm = area / 1e6
 
@@ -547,7 +565,9 @@ def calculate_area_size(db) -> float:
     cursor = db.cursor()
     if g.area["type"] == "area":
         # the outline as given, not the simplified one the search uses
-        area = sql.SQL("ST_SetSRID(ST_GeomFromGeoJSON({}), 4326)").format(sql.Literal(g.area["geometry"]))
+        # made valid first: a bow-tie or a self-touching ring has areas that cancel (or a
+        # negative one), so its size was measured far too small and passed the limit (QA4)
+        area = sql.SQL("ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON({}), 4326))").format(sql.Literal(g.area["geometry"]))
     else:
         area = construct_search_area_geometry()
     # edges cut into pieces of at most 1° first: as geography an edge is a great circle, so a

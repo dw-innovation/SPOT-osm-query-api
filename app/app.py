@@ -25,15 +25,23 @@ from lib.utils import (
 from lib.database import initialize_connection_pool, get_db, close_db
 from lib.imr_schema import check_draft, check_resolved, error_message
 import lib.constructor as constructor
+from lib.edge_distance import default_widths
 from lib.construct_relations import get_max_nodes_per_set
 from collections import Counter
 from lib.timer import Timer
 from flask_compress import Compress
 from dotenv import load_dotenv
-import jwt
-from jwt import InvalidTokenError
+import service_auth
 
 load_dotenv()
+
+# The names this service used before the service token (FE1): JWT_SECRET is the secret,
+# AUTH_ENABLED=false switches the check off. The check is on unless SERVICE_AUTH or AUTH_ENABLED
+# say off (it was off by default).
+if os.getenv("JWT_SECRET") and not os.getenv("SERVICE_TOKEN_SECRET"):
+    os.environ["SERVICE_TOKEN_SECRET"] = os.environ["JWT_SECRET"]
+if os.getenv("AUTH_ENABLED", "").strip().lower() in ("false", "0", "no", "off") and not os.getenv("SERVICE_AUTH"):
+    os.environ["SERVICE_AUTH"] = "off"
 
 def check_env_vars():
     """
@@ -44,7 +52,8 @@ def check_env_vars():
 
     Required vars:
         DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD, DATABASE_HOST, DATABASE_PORT,
-        TABLE_VIEW, JWT_SECRET, TIMEOUT
+        TABLE_VIEW, TIMEOUT; and, unless SERVICE_AUTH=off, SERVICE_TOKEN_SECRET (the old name
+        JWT_SECRET is read when it is unset)
     """
     required_vars = [
         "DATABASE_NAME",
@@ -53,7 +62,6 @@ def check_env_vars():
         "DATABASE_HOST",
         "DATABASE_PORT",
         "TABLE_VIEW",
-        "JWT_SECRET",
         "TIMEOUT"
     ]
     missing_vars = [var for var in required_vars if os.getenv(var) is None]
@@ -61,6 +69,15 @@ def check_env_vars():
         raise EnvironmentError(f"Missing required environment variables: {', '.join(missing_vars)}")
 
 check_env_vars()
+if service_auth.startup_problem():
+    raise EnvironmentError(service_auth.startup_problem())
+
+# A setting that cannot be read stops the service at start instead of answering 400 to each query
+# that needs it.
+try:
+    default_widths()
+except ValueError as exc:
+    raise EnvironmentError(str(exc)) from None
 
 environment = os.getenv("ENVIRONMENT") or "production"
 
@@ -76,10 +93,6 @@ DATABASE = {
     "host": os.getenv("DATABASE_HOST"),
     "port": os.getenv("DATABASE_PORT"),
 }
-
-JWT_SECRET = os.getenv("JWT_SECRET")
-AUTH_ENABLED = os.getenv("AUTH_ENABLED", "false").lower() in ["true", "1", "yes"]
-
 
 @app.before_first_request
 def setup():
@@ -98,48 +111,23 @@ def teardown(e=None):
     """
     close_db(e)
 
-def validate_jwt(token):
-    """
-    Validate a JWT using the configured secret and HS256 algorithm.
-
-    Args:
-        token (str): The bearer token string (without the 'Bearer ' prefix).
-
-    Returns:
-        dict: The decoded JWT payload if validation succeeds.
-
-    Raises:
-        ValueError: If the token is invalid or expired.
-    """
-    try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-        return payload
-    except InvalidTokenError as e:
-        raise ValueError(f"Invalid token: {str(e)}")
-
 @app.before_request
-def check_jwt():
-    """
-    Enforce JWT authentication on incoming requests when AUTH_ENABLED is true.
-
-    Behavior:
-        - Expects an 'Authorization: Bearer <token>' header.
-        - On missing/invalid token, returns a 401 JSON error response.
-        - Skips authentication for Flask's 'static' endpoint.
+def check_service_token():
+    """Every route but /health needs the service token (FE1, QA5): `Authorization: Bearer <token>`
+    signed with SERVICE_TOKEN_SECRET (see service_auth.py). A monitor token (scope "monitor") is
+    read-only, and every route here only reads. The caller's name is `g.caller`.
 
     Returns:
         flask.Response | None: 401 response on failure; None to continue on success.
     """
-    if AUTH_ENABLED and request.endpoint not in ['static', 'health']:
-        auth_header = request.headers.get("Authorization")
-        if auth_header is None or not auth_header.startswith("Bearer "):
-            return jsonify({"status": "error", "message": "Missing or invalid token"}), 401
-        
-        token = auth_header.split(" ")[1]
-        try:
-            validate_jwt(token)
-        except ValueError as e:
-            return jsonify({"status": "error", "message": str(e)}), 401
+    if request.endpoint in ("static", "health"):
+        return None
+    try:
+        g.caller = service_auth.authorize(request.headers)["sub"]
+    except service_auth.ServiceTokenError as exc:
+        return jsonify({"status": "error", "errorType": "unauthenticated",
+                        "message": f"unauthenticated: {exc}"}), 401
+    return None
 
 HEALTH_TIMEOUT = float(os.getenv("HEALTH_TIMEOUT_SECONDS", "5"))
 
@@ -176,6 +164,21 @@ def internal_error(error):
         ),
         500,
     )
+
+
+def database_error(timing=None):
+    """A database failure as a JSON 500 that says what kind it is and nothing more: the text of
+    a PostgreSQL error holds the SQL, table and column names and sometimes values (QA13). The
+    error and its traceback are in the log."""
+    app.logger.exception("Database error on %s", request.path)
+    body = {
+        "status": "error",
+        "errorType": "databaseError",
+        "message": "databaseError: the database failed on this request; the error is logged",
+    }
+    if timing is not None:
+        body["timing"] = timing
+    return jsonify(body), 500
 
 
 @app.route("/health", methods=["GET"])
@@ -293,6 +296,7 @@ def get_spot_query_route():
     try:
         cleaned_spot_query = clean_spot_query(data)
         set_area(cleaned_spot_query)
+        check_area_surface(db)
         query = constructor.construct_query_from_graph(cleaned_spot_query)
 
         return query.as_string(cursor)
@@ -315,13 +319,8 @@ def get_spot_query_route():
 
         return jsonify(response), 400
 
-    except (InterfaceError, ProgrammingError, DatabaseError, OperationalError) as e:
-        response = {
-            "status": "error",
-            "errorType": str(e),
-        }
-
-        return jsonify(response), 500
+    except (InterfaceError, ProgrammingError, DatabaseError, OperationalError):
+        return database_error()
 
 @app.route("/run-spot-query", methods=["POST"])
 def run_spot_query_route():
@@ -375,7 +374,7 @@ def run_spot_query_route():
         cleaned_spot_query = clean_spot_query(data)
         set_area(cleaned_spot_query)
         timer.add_checkpoint("area_setting")
-        check_area_surface(g.db)
+        check_area_surface(db)
 
         query = constructor.construct_query_from_graph(cleaned_spot_query)
 
@@ -483,15 +482,9 @@ def run_spot_query_route():
 
         return jsonify(response), 400
 
-    except (InterfaceError, ProgrammingError, DatabaseError, OperationalError) as e:
+    except (InterfaceError, ProgrammingError, DatabaseError, OperationalError):
         timer.add_checkpoint("error")
-        response = {
-            "status": "error",
-            "errorType": str(e),
-            "timing": timer.get_all_checkpoints(),
-        }
-
-        return jsonify(response), 500
+        return database_error(timer.get_all_checkpoints())
 
 if __name__ == "__main__":
     app.run(debug=True)

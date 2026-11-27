@@ -2,7 +2,7 @@
 
 The README named a route that does not exist (`/run-osm-query`), `TIMEOUT` was missing from
 `.env.example` although the app refuses to start without it, and nothing said that
-authentication is off unless `AUTH_ENABLED` is set.
+authentication is off only with `SERVICE_AUTH=off`.
 """
 
 import re
@@ -40,8 +40,8 @@ def test_env_example_has_every_required_setting():
     assert "TIMEOUT" in required and required <= keys
 
 
-@pytest.mark.parametrize("phrase", ["**no authentication**", "AUTH_ENABLED"])
-def test_auth_off_by_default_is_said(phrase):
+@pytest.mark.parametrize("phrase", ["**no authentication**", "SERVICE_AUTH"])
+def test_auth_off_is_said(phrase):
     assert phrase in README
 
 

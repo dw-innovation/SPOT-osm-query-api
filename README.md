@@ -27,7 +27,7 @@ docker run -p 5000:5000 \
   -e DATABASE_HOST='host.docker.internal' \
   -e DATABASE_PORT='5432' \
   -e TABLE_VIEW='germany' \
-  -e JWT_SECRET='your_jwt_secret' \
+  -e SERVICE_TOKEN_SECRET='a-secret-of-16-or-more-characters' \
   -e TIMEOUT='20000' \
   osmapi
 ```
@@ -44,18 +44,18 @@ docker run -p 5000:5000 \
 | `DATABASE_PASSWORD` | **Secret**: Password for the DB. |
 | `DATABASE_HOST` | Host address of the DB server. |
 | `DATABASE_PORT` | Port for the DB connection. |
-| `JWT_SECRET` | **Secret**: Secret used for API auth via JWT. |
+| `SERVICE_TOKEN_SECRET` | **Secret**, 16 characters or more, shared by the SPOT services (`JWT_SECRET` is read when this is unset). Every route but `/health` needs `Authorization: Bearer <service token>` signed with it (HS256, claims `iss` `spot`, `sub`, `scope`, `exp`; `app/service_auth.py`, FE1, QA5); the service does not start without it. `python app/service_auth.py mint --sub monitor --scope monitor --days 90` makes a read-only token for a monitor. |
 | `PORT` | Not read: the image listens on port 5000 (`app/gunicorn.conf.py`); map it with `docker run -p`. |
-| `MAX_AREA` | Largest search area in km² (default: `5000`). |
+| `MAX_AREA` | Largest search area in km² (default: `5000`); measured on the outline made valid (a bow-tie is not smaller than its two halves), for `/run-spot-query` and `/get-pg-query`. An outline that is not a Polygon or MultiPolygon is a 422 `areaInvalid`. |
 | `TIMEOUT` | **Required.** Statement timeout of a query in ms (the code's fallback is `20000`). |
-| `AUTH_ENABLED` | `true`: every route but `/health` needs `Authorization: Bearer <HS256 JWT signed with JWT_SECRET>`. Default `false`: **no authentication** (the frontend's token does not fit yet, see the plan's session 19). |
+| `SERVICE_AUTH` | `on` (default) or `off`: **no authentication**, local development only. `AUTH_ENABLED=false` is read as `off` (the old setting, which defaulted to `false`). |
 | `ENVIRONMENT` | `development` adds the generated SQL to each answer (default: `production`). |
 | `DATABASE_CONNECT_TIMEOUT` | Seconds a database connection attempt may take (default: `10`). |
 | `HEALTH_TIMEOUT_SECONDS` | Statement timeout of the `/health` check (default: `5`). |
 | `MAX_NODES_PER_SET` | Maximum number of result nodes returned per set/subquery; exceeding sets are truncated and flagged with a warning (default: `500`). |
 | `RESPONSE_AREA` | `full` (default): `/run-spot-query` echoes the area with its outline, which the frontend draws; `summary`: only its type, name, centre and bounds. The frontend's `lodestar` branch draws its own outline and works with either; the frontend of `main` needs `full`. The local stack runs `summary`. |
 | `DISTANCE_TO_EDGE` | `on`: a distance to a line (a river mapped as its centre line) is measured from its edge, half its width added; `off` (default): from the stored geometry, as before. A proposal for the team, see `app/lib/edge_distance.py`. |
-| `DISTANCE_EDGE_WIDTHS` | With `DISTANCE_TO_EDGE=on`: the width in metres of a line without a `width` tag, by its `waterway` value (default: `river=50,canal=20`; empty: the tag only). |
+| `DISTANCE_EDGE_WIDTHS` | With `DISTANCE_TO_EDGE=on`: the width in metres of a line without a `width` tag, by its `waterway` value (default: `river=50,canal=20`; empty: the tag only). A value that is not `name=metres` stops the service at start. |
 
 > **🔒 Security Note:** Store sensitive information in a `.env` file. Never commit secrets to version control.
 
@@ -168,8 +168,9 @@ Every answer is JSON. A failure has `{"status": "error", "errorType", "message"}
 | 400 | `spot_queryInvalid` | The query does not fit the schema (`schemaInvalid: <reason> (at <place>)`), its area was never looked up (`areaNotResolved: ...`: an area by name without its outline, a map view without its box), or a check after it fails: duplicate node names or ids, a broken edge, a node without filters, or a value the query cannot convert. The message starts with a code, e.g. `duplicateNodeNames` or `invalidDistance: '5 minutes' is a travel time; SPOT searches by distance (m, km, ft, mi) (the distance between 'cafe' and 'pharmacy')`. `/validate-spot-query` runs the same checks, so what validates also builds. |
 | 422 | `areaInvalid` | The area cannot be read, or is larger than `MAX_AREA` (message `areaExceedsLimit`). |
 | 504 | `queryTimeout` | The query ran longer than `TIMEOUT` ms (a 408 before Lodestar). |
-| 400, 404, 405 | `badRequest`, `notFound`, `methodNotAllowed` | A body that is not JSON, an unknown route, a wrong method. |
-| 500 | (the database's error) | The database failed. |
+| 400, 404, 405, 415 | `badRequest`, `notFound`, `methodNotAllowed`, `unsupportedMediaType` | A body that is not valid JSON (400), an unknown route, a wrong method, a body whose `Content-Type` is not `application/json` (415). |
+| 401 | `unauthenticated` | No valid service token (missing, expired, wrong signature or scope). `/health` needs none. |
+| 500 | `databaseError` | The database failed; the answer says no more (the text of a PostgreSQL error holds SQL and names, QA13), the error is logged. |
 | 500 | `internalError` | A bug: the traceback is logged, the answer says no more. |
 
 ### Tests
