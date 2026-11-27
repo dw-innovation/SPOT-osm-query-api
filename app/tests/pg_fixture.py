@@ -74,6 +74,10 @@ FEATURES = [
     # a canal bending around the square's north-east corner: its bounding box overlaps the
     # square, the canal itself never enters it
     ("way", 704, {"waterway": "canal"}, "LINESTRING(7.0150 50.0115, 7.0250 50.0115, 7.0250 50.0050)"),
+    # two ferry terminals on either side of the date line, and one 20° west of it
+    ("node", 921, {"amenity": "ferry_terminal"}, "POINT(179.9990 -16.5000)"),
+    ("node", 922, {"amenity": "ferry_terminal"}, "POINT(-179.9990 -16.5000)"),
+    ("node", 923, {"amenity": "ferry_terminal"}, "POINT(160.0000 -16.5000)"),
     # three picnic tables about 10 m apart, each tagged differently
     ("node", 911, {"leisure": "picnic_table"}, "POINT(7.01850 50.00600)"),
     ("node", 912, {"leisure": "picnic_table", "covered": "yes"}, "POINT(7.01864 50.00600)"),

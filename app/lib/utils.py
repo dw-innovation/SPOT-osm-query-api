@@ -343,6 +343,46 @@ def get_utm(longitude: float, latitude: float) -> int:
     return (32600 if latitude >= 0 else 32700) + zone
 
 
+def wrap_longitude(longitude: float) -> float:
+    """The longitude in [-180, 180]: 190 is -170, -185 is 175; 180 and -180 stay."""
+    if -180 <= longitude <= 180:
+        return longitude
+    return (longitude + 180) % 360 - 180
+
+
+def split_box(bbox):
+    """The boxes a map view covers, and its centre: ([[min lon, min lat, max lon, max lat], ...], lon, lat).
+
+    A map panned across the date line sends longitudes beyond ±180 ([170, 0, 190, 10]), and a
+    box across it, once wrapped, has its western edge east of its eastern one ([170, 0,
+    -170, 10]). Such a box is the two boxes on either side of the line; a view 360° wide or
+    more is the whole width. Longitudes outside ±180 used to fail ("Longitude out of range"),
+    and a box across the line was read as the 340° between its edges.
+
+    Raises:
+        ValueError: If a latitude is outside ±90 or the south edge is north of the north edge.
+    """
+    min_lon, min_lat, max_lon, max_lat = (float(value) for value in bbox)
+    if not (-90 <= min_lat <= max_lat <= 90):
+        raise ValueError(f"the box's latitudes {min_lat}, {max_lat} are not south to north within ±90")
+    center_lat = (min_lat + max_lat) / 2
+    width = max_lon - min_lon
+    if width >= 360:
+        return [[-180.0, min_lat, 180.0, max_lat]], 0.0, center_lat
+    if width < 0:
+        # written west edge east of the east edge: the box crosses the date line
+        width += 360
+    center_lon = wrap_longitude(min_lon + width / 2)
+    west, east = wrap_longitude(min_lon), wrap_longitude(min_lon + width)
+    if west == 180:
+        west = -180.0
+    if east == -180:
+        east = 180.0
+    if west <= east:
+        return [[west, min_lat, east, max_lat]], center_lon, center_lat
+    return [[west, min_lat, 180.0, max_lat], [-180.0, min_lat, east, max_lat]], center_lon, center_lat
+
+
 def set_area(data: str) -> None:
     """Parse the incoming area spec (bbox or polygon) and populate `g.area` & `g.utm`.
 
@@ -350,9 +390,10 @@ def set_area(data: str) -> None:
       - `{"area": {"type": "bbox", "bbox": [min_lon, min_lat, max_lon, max_lat]}}`
       - `{"area": {"type": "area", "geometry": <GeoJSON Polygon/MultiPolygon>}}`
 
-    For a bbox, the center is computed from the bounds; for a polygon, the centroid
-    is computed using Shapely. In both cases the UTM EPSG is determined from the
-    center/centroid and stored in `g.utm`.
+    For a bbox, the longitudes are wrapped and a box across the date line becomes two
+    (`split_box`, in `g.area["boxes"]`), and the center is the middle of the box; for a
+    polygon, the centroid is computed using Shapely. In both cases the UTM EPSG is
+    determined from the center/centroid and stored in `g.utm`.
 
     Args:
         data (dict): Area payload as described above.
@@ -368,10 +409,9 @@ def set_area(data: str) -> None:
 
         if type == "bbox":
             g.area["type"] = "bbox"
-            g.area["bbox"] = data["area"]["bbox"]
-            min_lon, min_lat, max_lon, max_lat = data["area"]["bbox"]
-            center_lon = (min_lon + max_lon) / 2
-            center_lat = (min_lat + max_lat) / 2
+            boxes, center_lon, center_lat = split_box(data["area"]["bbox"])
+            g.area["bbox"] = boxes[0] if len(boxes) == 1 else [boxes[0][0], boxes[0][1], boxes[1][2], boxes[0][3]]
+            g.area["boxes"] = boxes
             g.area["center"] = [center_lon, center_lat]
             g.utm = get_utm(center_lon, center_lat)
 

@@ -37,16 +37,21 @@ def construct_search_area_geometry():
     try:
         area_type = g.area["type"]
 
-        # Handle bounding box type
+        # Handle bounding box type: one box, or two on either side of the date line
+        # (`split_box`), collected into one MultiPolygon
         if area_type == "bbox":
-            return sql.SQL(
-                "ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 4326)"
-            ).format(
-                xmin=sql.Literal(g.area["bbox"][0]),
-                ymin=sql.Literal(g.area["bbox"][1]),
-                xmax=sql.Literal(g.area["bbox"][2]),
-                ymax=sql.Literal(g.area["bbox"][3]),
-            )
+            envelopes = [
+                sql.SQL("ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 4326)").format(
+                    xmin=sql.Literal(box[0]),
+                    ymin=sql.Literal(box[1]),
+                    xmax=sql.Literal(box[2]),
+                    ymax=sql.Literal(box[3]),
+                )
+                for box in g.area.get("boxes") or [g.area["bbox"]]
+            ]
+            if len(envelopes) == 1:
+                return envelopes[0]
+            return sql.SQL("ST_Collect(ARRAY[{}])").format(sql.SQL(", ").join(envelopes))
 
         # Handle geojson area type. The outline is simplified (0.001 degrees,
         # roughly 100 m) to keep the intersection test cheap for detailed
