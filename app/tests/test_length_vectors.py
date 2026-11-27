@@ -1,9 +1,10 @@
-"""One reading of numbers and lengths: the shared test vectors.
+"""One reading of numbers and lengths, in the code and in the SQL that reads tags.
 
 `tests/data/length_vectors.v1.json` holds the shared test vectors: the query API owns them, and
 the NLP, the frontend and the end-to-end benchmark keep byte-identical copies that run every
-vector against their own reader (a drift test there compares the copy with this file). Here they
-run against `parse_length` and `parse_number`.
+vector against their own reader. Here they run against `parse_length`, `parse_number` and the
+SQL that reads a tag (`length_tag_sql`, `number_tag_sql`). A tag "1,000" used to read as 1.0
+while a value "1,000" read as 1000; both read as 1000 now.
 """
 
 import json
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from lib.ctes.construct_where_clause import length_tag_sql, number_tag_sql
 from lib.errors import SpotQueryError
 from lib.utils import _read_number, parse_length, parse_number
 
@@ -45,3 +47,18 @@ def test_a_number(vector):
     else:
         assert parse_number(vector["text"]) == pytest.approx(vector["number"])
 
+
+@pytest.mark.parametrize("vector", VECTORS["tags"], ids=lambda v: repr(v["tag"]))
+def test_a_tag_in_sql(evaluate_tag_condition, vector):
+    metres = evaluate_tag_condition(length_tag_sql("name"), vector["tag"])
+    number = evaluate_tag_condition(number_tag_sql("name"), vector["tag"])
+    assert metres == (None if vector["metres"] is None else pytest.approx(vector["metres"], abs=1e-9))
+    assert number == (None if vector["number"] is None else pytest.approx(vector["number"], abs=1e-9))
+
+
+@pytest.mark.parametrize("vector", [v for v in VECTORS["numbers"] if v["number"] is not None],
+                         ids=lambda v: repr(v["text"]))
+def test_a_tag_reads_like_a_value(evaluate_tag_condition, vector):
+    """Every number a value reads is read the same from a tag, as a length and as a number."""
+    assert evaluate_tag_condition(number_tag_sql("name"), vector["text"]) == pytest.approx(vector["number"])
+    assert evaluate_tag_condition(length_tag_sql("name"), vector["text"]) == pytest.approx(vector["number"])

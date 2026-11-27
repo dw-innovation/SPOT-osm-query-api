@@ -83,8 +83,44 @@ def contains_text_sql(key, value):
     ).format(cleaned=cleaned, as_written=as_written, key=sql.Literal(key), ignored=sql.Literal(IGNORED_IN_NAMES_SQL))
 
 
-# A number with an optional decimal comma, as a tag holds it.
-TAG_NUMBER = "-?[0-9]+(?:[.,][0-9]+)?"
+# A number as a tag may hold it: a sign, digits with "," and "." marks ("1,000", "1.000,5", "-2,5"), or
+# ".5". Which mark is the decimal one is decided by `number_text_sql`, by the rules of `parse_length`.
+TAG_NUMBER = "[-+\u2212]?[[:space:]]*(?:[0-9]+(?:[.,][0-9]+)*|[.,][0-9]+)"
+
+# The number's text without its sign, as `_read_number` in lib/utils.py reads it: (pattern, marks
+# to drop, decimal comma), in this order. Anything else is NULL (never a match).
+NUMBER_FORMS = [
+    ("^[0-9]+$", "", False),                                   # 12
+    ("^[0-9]{1,3}([.][0-9]{3})+,[0-9]+$", ".", True),          # 1.000,5: both marks, the last decimal
+    ("^[0-9]{1,3}(,[0-9]{3})+[.][0-9]+$", ",", False),         # 1,000.5
+    ("^([1-9][0-9]{0,2}|0[0-9]{1,2})(,[0-9]{3})+$", ",", False),  # 1,000 and 12,345,678, not 0,500
+    ("^[0-9]*,[0-9]+$", "", True),                             # 1,5 and 0,500: a decimal comma
+    ("^[0-9]*[.][0-9]+$", "", False),                          # 1.5 and 1.000: a single dot
+    ("^([1-9][0-9]{0,2}|0[0-9]{1,2})([.][0-9]{3}){2,}$", ".", False),  # 1.000.000
+]
+
+
+def number_text_sql(text):
+    """The number in `text` (SQL text such as "-1,000" or "2.5"), by the rules of `parse_length`.
+
+    "1,000" is 1000 and "1,5" is 1.5, as in a value; a tag "1,000" used to read as 1.0. NULL when
+    the text is not one number ("1,5,6", "1.2.3").
+    """
+    sign = sql.SQL("CASE WHEN {text} ~ {minus} THEN -1 ELSE 1 END").format(
+        text=text, minus=sql.Literal("^[-\u2212]"))
+    digits = sql.SQL("regexp_replace({text}, {prefix}, '')").format(
+        text=text, prefix=sql.Literal("^[-+\u2212][[:space:]]*"))
+    branches = []
+    for pattern, drop, decimal_comma in NUMBER_FORMS:
+        value = digits
+        if drop:
+            value = sql.SQL("replace({value}, {mark}, '')").format(value=value, mark=sql.Literal(drop))
+        if decimal_comma:
+            value = sql.SQL("replace({value}, ',', '.')").format(value=value)
+        branches.append(sql.SQL("WHEN {digits} ~ {pattern} THEN ({value})::float").format(
+            digits=digits, pattern=sql.Literal(pattern), value=value))
+    return sql.SQL("({sign} * (CASE {branches} END))").format(sign=sign, branches=sql.SQL(" ").join(branches))
+
 
 # How a length tag (height, width, length, ele, ...) is read in metres: a number with or without "m", or
 # with "km", "ft"/"'" or feet and inches (6'5"), the forms the OSM wiki lists. Anything else
@@ -102,9 +138,9 @@ LENGTH_TOLERANCE = 0.001
 def length_tag_sql(key):
     """The tag's value in metres, as SQL (NULL when the tag holds no length)."""
     tag = sql.SQL("(tags->>{key})").format(key=sql.Literal(key))
-    number = sql.SQL("replace(substring({tag} from {pattern}), ',', '.')::float").format(
-        tag=tag, pattern=sql.Literal(TAG_NUMBER)
-    )
+    number = number_text_sql(sql.SQL("substring({tag} from {pattern})").format(
+        tag=tag, pattern=sql.Literal(f"^[[:space:]]*({TAG_NUMBER})")
+    ))
     branches = [
         sql.SQL("WHEN {tag} {match} {pattern} THEN {number} * {factor}").format(
             tag=tag,
@@ -131,11 +167,13 @@ def length_tag_sql(key):
 
 
 def number_tag_sql(key):
-    """The tag's value as a number, as SQL (NULL unless the tag is a plain number like -1 or 2,5)."""
+    """The tag's value as a number, as SQL (NULL unless the tag is a plain number like -1, 2,5 or 1,000)."""
     tag = sql.SQL("(tags->>{key})").format(key=sql.Literal(key))
-    return sql.SQL(
-        "(CASE WHEN {tag} ~ {pattern} THEN replace(trim({tag}), ',', '.')::float END)"
-    ).format(tag=tag, pattern=sql.Literal(f"^[[:space:]]*{TAG_NUMBER}[[:space:]]*$"))
+    return sql.SQL("(CASE WHEN {tag} ~ {pattern} THEN {number} END)").format(
+        tag=tag,
+        pattern=sql.Literal(f"^[[:space:]]*{TAG_NUMBER}[[:space:]]*$"),
+        number=number_text_sql(sql.SQL("trim({tag})").format(tag=tag)),
+    )
 
 
 def equal_value_sql(key, value):

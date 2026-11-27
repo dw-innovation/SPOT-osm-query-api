@@ -119,6 +119,9 @@ A relation's `value` and a cluster's `maxDistance` are read by one parser (`pars
   followed by groups of three digits, unless the number starts with `0,`); with both marks the
   last one is the decimal mark (`1.000,5`, `1,000.5`); a single `.` is always a decimal point.
 - Feet and inches: `6'5"`.
+- The rules are shared as test vectors, `app/tests/data/length_vectors.v1.json`: the NLP, the
+  frontend and the end-to-end benchmark keep byte-identical copies and test their own readers
+  with them. A change to the rules changes this file; copy it to the others.
 - Refused with `invalidDistance` and the reason: a travel time (`5 minutes`, `10 min walk`), a
   negative distance, a unit this API does not know, words around the number (`about 200 m`).
 
@@ -129,10 +132,12 @@ A relation's `value` and a cluster's `maxDistance` are read by one parser (`pars
 - Length keys (`height`, `width`, `length`, `min_height`, `roof:height`, `est_height`, `ele`):
   the value is a length (read as above, negative allowed) and the tag's value is read in metres
   too (a number with or without `m`, or with `km`, `ft`/`'`, or feet and inches like `8'6"`;
-  anything else never matches). `=` and `~` match when the two differ by less than a
+  anything else never matches). The tag's number is read by the same rules as a value, so a tag
+  `1,000` is 1000 and `1,5` is 1.5. `=` and `~` match when the two differ by less than a
   millimetre, so `height = 10` finds the tags `10`, `10 m` and `32.8084 ft`; `<` and `>`
   compare the lengths.
-- `<` and `>` on any other key compare plain numbers (`-1`, `2,5`, `1,000`); a value with a unit
+- `<` and `>` on any other key compare plain numbers (`-1`, `2,5`, `1,000`, in the value and in
+  the tag); a value with a unit
   (`population > 1m`) is refused with `invalidNumber`, a tag that is not a plain number never
   matches.
 - Otherwise `=` compares the text in any case and also matches one value of a `;` list
