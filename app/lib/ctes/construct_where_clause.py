@@ -33,20 +33,49 @@ def construct_cte_where_clause(filters):
     return sql.SQL(" AND ").join(where_filters)
 
 
+# What a "~" name test ignores, on both sides: everything but letters and digits, in any script
+# (spaces, dots, hyphens, apostrophes), so "St. Peter" finds "St Peter". In PostgreSQL the class
+# follows the database's character type, which must be a UTF-8 locale (en_US.utf8 in the
+# PostGIS images): under "C", letters outside A-Z would be dropped as well.
+IGNORED_IN_NAMES_SQL = "[^[:alnum:]]"
+
+
 def sanitize_for_regex(value):
-    """
-    Cleans a string by removing all non-alphanumeric characters,
-    for safe use in SQL regex expressions.
+    """The value without the characters a "~" test ignores (`IGNORED_IN_NAMES_SQL`), in Python.
+
+    Letters and digits of every script stay: "Café" stays "Café", "Кафе Москва" becomes
+    "КафеМосква". It used to keep only A-Z and 0-9, so "Café" became "Caf" (and found "Cafe"),
+    and a Cyrillic or Greek name became "", which matched every object with the key.
 
     Args:
-        value (str or any): The string to sanitize. Non-string values are returned as-is.
+        value (str or any): The string to clean. Non-string values are returned as-is.
 
     Returns:
-        str or original type: The sanitized string or original input if not a string.
+        str or original type: The cleaned string or original input if not a string.
     """
     if isinstance(value, str):
-        return re.sub(r'[^A-Za-z0-9]', '', value)
+        return "".join(character for character in value if character.isalnum())
     return value
+
+
+def contains_text_sql(key, value):
+    """The tag contains the value, in any case, ignoring what is not a letter or digit.
+
+    A plain substring test (`strpos`), so the value is never read as a regular expression. A
+    value with no letter or digit at all ("&") is looked for as written, in any case, instead
+    of becoming an empty pattern that every tag contains.
+    """
+    text = str(value)
+    if not sanitize_for_regex(text):
+        return sql.SQL("COALESCE(strpos(lower(tags->>{key}), lower({value})) > 0, FALSE)").format(
+            key=sql.Literal(key), value=sql.Literal(text)
+        )
+    # both sides cleaned by the same SQL class, so a letter PostgreSQL and Python classify
+    # differently (a combining mark) is dropped or kept on both
+    return sql.SQL(
+        "COALESCE(strpos(lower(regexp_replace(tags->>{key}, {ignored}, '', 'g')),"
+        " lower(regexp_replace({value}, {ignored}, '', 'g'))) > 0, FALSE)"
+    ).format(key=sql.Literal(key), ignored=sql.Literal(IGNORED_IN_NAMES_SQL), value=sql.Literal(text))
 
 
 # A number with an optional decimal comma, as a tag holds it.
@@ -145,7 +174,8 @@ def construct_filter(filter):
           metres (`length_tag_sql`) with the value in metres, within a millimetre.
         - "<" and ">" compare the tag in metres for a length key, as a plain number
           (`number_tag_sql`) for any other key; a tag that cannot be read never matches.
-        - Regex values are sanitized before being embedded in the query.
+        - "~" is "contains", in any case, letters and digits of any script only
+          (`contains_text_sql`); the value is never a regular expression.
         - Supports numeric filtering with type casting.
     """
     if "and" in filter:
@@ -175,13 +205,7 @@ def construct_filter(filter):
         )
 
     if operator == "~":
-        value = sanitize_for_regex(value)
-        sql_template = sql.SQL(
-            "LOWER(REGEXP_REPLACE(tags->>{key}, '[^A-Za-z0-9]', '', 'g')) ~ LOWER({value})"
-        ).format(
-            key=sql.Literal(key),
-            value=sql.Literal(value)
-        )
+        sql_template = contains_text_sql(key, value)
 
     elif operator in [">", "<"]:
         # a length key compares in metres, whatever unit the tag uses; any other key compares
