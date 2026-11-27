@@ -46,7 +46,11 @@ docker run -p 5000:5000 \
 | `JWT_SECRET` | **Secret**: Secret used for API auth via JWT. |
 | `PORT` | Port to expose the API on (default: `5000`). |
 | `MAX_AREA` | Largest search area in km² (default: `5000`). |
-| `TIMEOUT` | Statement timeout of a query in ms. |
+| `TIMEOUT` | **Required.** Statement timeout of a query in ms (the code's fallback is `20000`). |
+| `AUTH_ENABLED` | `true`: every route but `/health` needs `Authorization: Bearer <HS256 JWT signed with JWT_SECRET>`. Default `false`: **no authentication** (the frontend's token does not fit yet, see the plan's session 19). |
+| `ENVIRONMENT` | `development` adds the generated SQL to each answer (default: `production`). |
+| `DATABASE_CONNECT_TIMEOUT` | Seconds a database connection attempt may take (default: `10`). |
+| `HEALTH_TIMEOUT_SECONDS` | Statement timeout of the `/health` check (default: `5`). |
 | `MAX_NODES_PER_SET` | Maximum number of result nodes returned per set/subquery; exceeding sets are truncated and flagged with a warning (default: `500`). |
 | `RESPONSE_AREA` | `full` (default): `/run-spot-query` echoes the area with its outline, which the frontend draws; `summary`: only its type, name, centre and bounds (switch once the frontend draws its own outline). |
 | `DISTANCE_TO_EDGE` | `on`: a distance to a line (a river mapped as its centre line) is measured from its edge, half its width added; `off` (default): from the stored geometry, as before. A proposal for the team, see `app/lib/edge_distance.py`. |
@@ -67,11 +71,24 @@ docker run -p 5000:5000 \
 
 ## 🔌 API Endpoints
 
-### POST `/run-osm-query`
+### POST `/validate-spot-query`
 
-Input: Accepts POST requests with the intermediate representation (minimized version).
+Checks a query in its draft form (the area may still be a name): the schema, then the checks the
+builder needs. 200 `{"status": "success"}` or a 400 that says what is wrong.
 
-Output: Returns the result in GeoJSON format along with statistics.
+### POST `/run-spot-query`
+
+Runs a query whose area is resolved (an outline, or the map view's box) and answers the matching
+objects as a GeoJSON FeatureCollection, with `sets` (names and counts per set), `area`, `timing`
+and, when a set was cut at `MAX_NODES_PER_SET`, `warnings` (`maxNodesExceeded`).
+
+### POST `/get-pg-query`
+
+The SQL `/run-spot-query` would run for the query, as text (for debugging).
+
+### GET `/health`
+
+200 while the database answers, 503 otherwise; no token needed.
 
 ### The IMR schema
 
@@ -106,7 +123,8 @@ A relation's `value` and a cluster's `maxDistance` are read by one parser (`pars
 
 ### Tag values
 
-- `***any***` tests only that the key is present, whatever the key (also height, width, length).
+- `***any***` (in any case, `***ANY***` too) tests only that the key is present, whatever the
+  key (also height, width, length).
 - Length keys (`height`, `width`, `length`, `min_height`, `roof:height`, `est_height`, `ele`):
   the value is a length (read as above, negative allowed) and the tag's value is read in metres
   too (a number with or without `m`, or with `km`, `ft`/`'`, or feet and inches like `8'6"`;
@@ -116,7 +134,24 @@ A relation's `value` and a cluster's `maxDistance` are read by one parser (`pars
 - `<` and `>` on any other key compare plain numbers (`-1`, `2,5`, `1,000`); a value with a unit
   (`population > 1m`) is refused with `invalidNumber`, a tag that is not a plain number never
   matches.
-- Otherwise `=` compares the text and `~` the letters and digits, in any case.
+- Otherwise `=` compares the text in any case and also matches one value of a `;` list
+  (`cuisine=pizza` finds `italian;pizza`); `~` means "contains", in any case, comparing only
+  letters and digits, of any script (`Café` is not `Cafe`, `Кафе` finds `Кафе Москва`, `St
+  Peter` finds `St. Peter`). Letters outside A–Z need the database's character type to be a
+  UTF-8 locale (as in the PostGIS images), not `C`.
+
+### Relations, clusters and areas
+
+- `distance`: the shortest distance between the two objects' geometries, in metres in the UTM
+  zone of the area's centre (`DISTANCE_TO_EDGE` measures lines from their edge).
+- `contains`: the source contains the target, its outline included (`ST_Covers`); the direction
+  counts.
+- A cluster is one feature per DBSCAN group, whatever tags its members have: the centre of its
+  members, their ids in a fixed order, and the tags all members share.
+- The area: an outline (a GeoJSON geometry; a Feature or FeatureCollection is unwrapped) or a
+  box `[min lon, min lat, max lon, max lat]`, also across the date line (longitudes beyond ±180
+  are wrapped). Objects count when their geometry intersects it. Its size, checked against
+  `MAX_AREA`, is measured on the spheroid.
 
 ### Errors
 
@@ -124,7 +159,7 @@ Every answer is JSON. A failure has `{"status": "error", "errorType", "message"}
 
 | Status | `errorType` | When |
 |--------|-------------|------|
-| 400 | `spot_queryInvalid` | The query does not fit the schema, or a check after it fails: duplicate node names or ids, a broken edge, a node without filters, or a value the query cannot convert. The message starts with a code, e.g. `duplicateNodeNames` or `invalidDistance: '5 minutes' is a travel time; SPOT searches by distance (m, km, ft, mi) (the distance between 'cafe' and 'pharmacy')`. `/validate-spot-query` runs the same checks, so what validates also builds. |
+| 400 | `spot_queryInvalid` | The query does not fit the schema (`schemaInvalid: <reason> (at <place>)`), its area was never looked up (`areaNotResolved: ...`: an area by name without its outline, a map view without its box), or a check after it fails: duplicate node names or ids, a broken edge, a node without filters, or a value the query cannot convert. The message starts with a code, e.g. `duplicateNodeNames` or `invalidDistance: '5 minutes' is a travel time; SPOT searches by distance (m, km, ft, mi) (the distance between 'cafe' and 'pharmacy')`. `/validate-spot-query` runs the same checks, so what validates also builds. |
 | 422 | `areaInvalid` | The area cannot be read, or is larger than `MAX_AREA` (message `areaExceedsLimit`). |
 | 504 | `queryTimeout` | The query ran longer than `TIMEOUT` ms (a 408 before Lodestar). |
 | 400, 404, 405 | `badRequest`, `notFound`, `methodNotAllowed` | A body that is not JSON, an unknown route, a wrong method. |
