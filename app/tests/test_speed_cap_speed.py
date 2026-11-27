@@ -111,10 +111,18 @@ def test_the_token_test_follows_the_plain_one_as_its_own_condition(monkeypatch):
         plain = repr(construct_cte_where_clause(filters))
         monkeypatch.setenv("TAG_TOKENS", "on")
         both = repr(construct_cte_where_clause(filters))
-        # "auto" without a database is today's SQL
+        # "auto" without a database is today's SQL (no database even when an earlier test opened the
+        # pool on one that has the token index, e.g. the benchmark's loader output)
         monkeypatch.setenv("TAG_TOKENS", "auto")
+        from lib import database
+
+        def no_database():
+            raise RuntimeError("no database in this test")
+
+        monkeypatch.setattr(database, "get_db", no_database)
         speed.forget()
         assert repr(construct_cte_where_clause(filters)) == plain
+        speed.forget()
     assert "spot_tag_tokens" not in plain
     # the plain conditions come first, the token one once, for the filter that has a "="
     assert both.count("spot_tag_tokens(tags) @>") == 1

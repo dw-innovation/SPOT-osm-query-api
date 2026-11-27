@@ -61,14 +61,16 @@ def test_database():
     dsn = pg_fixture.admin_dsn()
     if not dsn:
         pytest.skip(f"set {pg_fixture.ENV} to run the DB-backed tests (README, Tests)")
-    name, config = pg_fixture.create(dsn)
+    loaded = pg_fixture.loaded_db()
+    name, config = (loaded, pg_fixture.config(dsn, loaded)) if loaded else pg_fixture.create(dsn)
     yield config
     from lib import database
 
     if database.db_pool is not None:
         database.db_pool.closeall()
         database.db_pool = None
-    pg_fixture.drop(dsn, name)
+    if not loaded:
+        pg_fixture.drop(dsn, name)
 
 
 @pytest.fixture

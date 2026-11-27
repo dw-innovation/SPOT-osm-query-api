@@ -7,6 +7,11 @@ database `spot_qa_test_<random>`, fills a `planet` table with the features below
 the API reads: node_id, primitive_type, tags, geom), and drops the database at the end. Without
 the variable the DB-backed tests are skipped.
 
+`QUERY_API_TEST_LOADED_DB` names a database on that server that an importer has already filled
+with the same features (the benchmark's loader test writes them as an OSM extract and loads it):
+the tests then run on that database as it is, its `planet` made by the importer, and leave it in
+place. The tests may add and drop the speed indexes there.
+
 The features are invented, in an empty square of about 1.4 x 1.1 km (lon 7.000-7.020,
 lat 50.000-50.010, UTM zone 32N). At this latitude 0.001 degrees of longitude are about 71.7 m,
 0.001 degrees of latitude about 111.2 m.
@@ -21,6 +26,7 @@ from psycopg2 import sql
 from psycopg2.extensions import make_dsn, parse_dsn
 
 ENV = "QUERY_API_TEST_DB"
+LOADED_ENV = "QUERY_API_TEST_LOADED_DB"
 
 BOX = [7.000, 50.000, 7.020, 50.010]
 
@@ -102,6 +108,22 @@ def admin_dsn():
     return os.environ.get(ENV)
 
 
+def loaded_db():
+    return os.environ.get(LOADED_ENV) or None
+
+
+def config(dsn, name):
+    """The app's connection settings for database `name` on the server of `dsn`."""
+    parts = parse_dsn(make_dsn(dsn, dbname=name))
+    return {
+        "name": name,
+        "user": parts.get("user"),
+        "password": parts.get("password"),
+        "host": parts.get("host", "127.0.0.1"),
+        "port": parts.get("port", "5432"),
+    }
+
+
 def create(dsn):
     """Create the database and fill it. Returns its connection settings for the app's pool."""
     name = f"spot_qa_test_{uuid.uuid4().hex[:10]}"
@@ -128,14 +150,7 @@ def create(dsn):
         cursor.execute("ANALYZE planet")
     connection.close()
 
-    parts = parse_dsn(test_dsn)
-    return name, {
-        "name": name,
-        "user": parts.get("user"),
-        "password": parts.get("password"),
-        "host": parts.get("host", "127.0.0.1"),
-        "port": parts.get("port", "5432"),
-    }
+    return name, config(dsn, name)
 
 
 def drop(dsn, name):
