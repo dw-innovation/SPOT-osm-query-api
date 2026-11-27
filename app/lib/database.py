@@ -1,3 +1,5 @@
+import os
+
 import psycopg2
 import psycopg2.extras
 import psycopg2.pool
@@ -28,7 +30,10 @@ def initialize_connection_pool(database_config):
 
     Side Effects:
         Initializes a global `db_pool` with a `ThreadedConnectionPool`
-        (minconn=1, maxconn=10).
+        (minconn=1, maxconn=10). A connection attempt gives up after
+        `DATABASE_CONNECT_TIMEOUT` seconds (default 10; it used to wait for the operating
+        system, minutes when the database host is gone), and TCP keepalives notice a database
+        that went away while a connection was idle.
 
     Raises:
         psycopg2.DatabaseError: If the connection fails during pool initialization.
@@ -42,7 +47,25 @@ def initialize_connection_pool(database_config):
         host=database_config["host"],
         port=database_config["port"],
         database=database_config["name"],
+        connect_timeout=int(os.getenv("DATABASE_CONNECT_TIMEOUT", "10")),
+        keepalives=1,
+        keepalives_idle=30,
+        keepalives_interval=10,
+        keepalives_count=3,
     )
+
+
+def _alive(connection) -> bool:
+    """True if the connection still reaches the database (a round trip of `SELECT 1`)."""
+    if connection.closed:
+        return False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+        connection.rollback()
+        return True
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        return False
 
 
 def get_db():
@@ -51,11 +74,19 @@ def get_db():
     This function is designed for use within a Flask request context. The
     connection is stored in `flask.g` so that it's reused throughout the request.
 
+    A pooled connection whose database went away (a restart, a dropped TCP connection) is
+    discarded and a new one taken, once: the first request after a database restart used to
+    fail with a 500 on the dead connection.
+
     Returns:
         psycopg2.extensions.connection: A connection object from the pool.
     """
     if "db" not in g:
-        g.db = db_pool.getconn()
+        connection = db_pool.getconn()
+        if not _alive(connection):
+            db_pool.putconn(connection, close=True)
+            connection = db_pool.getconn()
+        g.db = connection
     return g.db
 
 
@@ -72,4 +103,6 @@ def close_db(e=None):
     """
     db = g.pop("db", None)
     if db is not None:
-        db_pool.putconn(db)
+        # a connection that failed is not kept (the pool discards closed ones itself)
+        broken = isinstance(e, (psycopg2.OperationalError, psycopg2.InterfaceError))
+        db_pool.putconn(db, close=broken or bool(db.closed))
