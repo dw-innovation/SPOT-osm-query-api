@@ -48,6 +48,8 @@ docker run -p 5000:5000 \
 | `MAX_AREA` | Largest search area in km² (default: `5000`). |
 | `TIMEOUT` | Statement timeout of a query in ms. |
 | `MAX_NODES_PER_SET` | Maximum number of result nodes returned per set/subquery; exceeding sets are truncated and flagged with a warning (default: `500`). |
+| `DISTANCE_TO_EDGE` | `on`: a distance to a line (a river mapped as its centre line) is measured from its edge, half its width added; `off` (default): from the stored geometry, as before. A proposal for the team, see `app/lib/edge_distance.py`. |
+| `DISTANCE_EDGE_WIDTHS` | With `DISTANCE_TO_EDGE=on`: the width in metres of a line without a `width` tag, by its `waterway` value (default: `river=50,canal=20`; empty: the tag only). |
 
 > **🔒 Security Note:** Store sensitive information in a `.env` file. Never commit secrets to version control.
 

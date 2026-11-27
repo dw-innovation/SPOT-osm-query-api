@@ -78,6 +78,12 @@ FEATURES = [
     ("node", 921, {"amenity": "ferry_terminal"}, "POINT(179.9990 -16.5000)"),
     ("node", 922, {"amenity": "ferry_terminal"}, "POINT(-179.9990 -16.5000)"),
     ("node", 923, {"amenity": "ferry_terminal"}, "POINT(160.0000 -16.5000)"),
+    # two rivers mapped as centre lines, one 100 m wide by its tag, one without a width; a school
+    # 80 m from the first's centre line and one about 56 m from the second's
+    ("way", 705, {"waterway": "river", "width": "100"}, "LINESTRING(7.0000 50.0060, 7.0020 50.0060)"),
+    ("node", 605, {"amenity": "school"}, "POINT(7.0010 50.00672)"),
+    ("way", 706, {"waterway": "river"}, "LINESTRING(7.0000 50.0005, 7.0020 50.0005)"),
+    ("node", 606, {"amenity": "school"}, "POINT(7.0010 50.00100)"),
     # three picnic tables about 10 m apart, each tagged differently
     ("node", 911, {"leisure": "picnic_table"}, "POINT(7.01850 50.00600)"),
     ("node", 912, {"leisure": "picnic_table", "covered": "yes"}, "POINT(7.01864 50.00600)"),

@@ -1,6 +1,7 @@
 from collections import defaultdict
 from .errors import SpotQueryError
 from .utils import distance_to_meters
+from .edge_distance import distance_to_edge
 import os
 from psycopg2 import sql
 
@@ -78,12 +79,18 @@ def construct_edge_condition(edge, id_to_name, id_to_alias=None):
         # metres. An H3 pre-filter used to narrow the candidate pairs first,
         # but the h3 extension is not installed on the database, which made
         # every query with a distance relation fail outright.
+        distance = sql.Literal(edge_distance(edge, id_to_name))
+        if distance_to_edge():
+            # measured from a line's edge: half of each side's width added (lib/edge_distance.py)
+            distance = sql.SQL("({distance} + {source_alias}.edge_margin + {target_alias}.edge_margin)").format(
+                distance=distance, source_alias=source_alias, target_alias=target_alias
+            )
         return sql.SQL(
             "ST_DWithin({source_alias}.transformed_geom, {target_alias}.transformed_geom, {distance})"
         ).format(
             source_alias=source_alias,
             target_alias=target_alias,
-            distance=sql.Literal(edge_distance(edge, id_to_name)),
+            distance=distance,
         )
 
     if edge["type"] == "contains":

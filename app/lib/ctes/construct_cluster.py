@@ -3,6 +3,7 @@ from flask import g
 from ..errors import SpotQueryError
 from ..utils import distance_to_meters
 from .construct_where_clause import construct_cte_where_clause
+from ..edge_distance import distance_to_edge
 from psycopg2 import sql
 
 
@@ -109,7 +110,7 @@ def construct_cluster_cte(node):
                      SELECT 1 FROM JSONB_ARRAY_ELEMENTS(member_tags) AS member
                      WHERE member -> tag.key IS DISTINCT FROM tag.value)),
                 '{{}}'::jsonb) AS tags,
-            primitive_type
+            primitive_type{edge_margin}
         FROM grouped"""
     ).format(
         utm=sql.Literal(g.utm),
@@ -120,6 +121,8 @@ def construct_cluster_cte(node):
         filters=filters,
         set_id=sql.Literal(set_id),
         set_name=sql.Literal(set_name),
+        # a cluster is measured from its centre (DISTANCE_TO_EDGE, lib/edge_distance.py)
+        edge_margin=sql.SQL(",\n            0::float AS edge_margin") if distance_to_edge() else sql.SQL(""),
     )
 
     cte = sql.SQL("{set_id} AS ({q})").format(

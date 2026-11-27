@@ -2,6 +2,7 @@ from psycopg2 import sql
 import os
 from flask import g
 from .construct_where_clause import construct_cte_where_clause
+from ..edge_distance import distance_to_edge, edge_margin_sql
 
 
 def construct_nwr_cte(node):
@@ -26,6 +27,8 @@ def construct_nwr_cte(node):
     Notes:
         - Uses the UTM projection zone from `flask.g.utm` to transform geometries.
         - Reads the target table name from the `TABLE_VIEW` environment variable.
+        - With `DISTANCE_TO_EDGE=on`, adds `edge_margin`: half a line's width in metres
+          (`lib/edge_distance.py`).
     """
     set_id = node.get("id", 0)
     set_name = node.get("name", "name")
@@ -41,7 +44,7 @@ def construct_nwr_cte(node):
             {set_id} AS set_id,
             {set_name} AS set_name,
             tags,
-            primitive_type
+            primitive_type{edge_margin}
         FROM
             {table_view}
         WHERE
@@ -52,7 +55,9 @@ def construct_nwr_cte(node):
         utm=sql.Literal(g.utm),
         set_name=sql.Literal(set_name),
         table_view=sql.Identifier(os.getenv("TABLE_VIEW")),
-        filters=filters
+        filters=filters,
+        edge_margin=(sql.SQL(",\n            {} AS edge_margin").format(edge_margin_sql())
+                     if distance_to_edge() else sql.SQL("")),
     )
 
     cte = sql.SQL("{set_id} AS ({query})").format(
