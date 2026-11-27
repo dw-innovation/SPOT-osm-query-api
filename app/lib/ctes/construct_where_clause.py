@@ -141,7 +141,8 @@ def equal_value_sql(key, value):
     "cuisine=Italian" was not "italian". Spaces around a ";" do not count.
     """
     tag = sql.SQL("lower(tags->>{key})").format(key=sql.Literal(key))
-    wanted = sql.Literal(str(value).lower())
+    # lowered by PostgreSQL like the tag: Python folds "İ" and a final "Σ" differently
+    wanted = sql.SQL("lower({value})").format(value=sql.Literal(str(value)))
     return sql.SQL(
         "({tag} = {wanted} OR (strpos({tag}, ';') > 0 AND {wanted} = ANY("
         "regexp_split_to_array({tag}, {separator}))))"

@@ -49,3 +49,12 @@ def test_db_equal_matches_one_value_of_a_list_in_any_case(db_client, value, ids)
 def test_db_equal_on_the_main_tag_is_unchanged(db_client):
     assert found(run(db_client, [node(0, "cafe", leaf("amenity", "cafe"))])) == {
         "cafe": {"node/101", "node/102", "node/103"}}
+
+
+@pytest.mark.parametrize("value, tag", [("İstanbul", "İstanbul"), ("ΟΔΟΣ", "ΟΔΟΣ"), ("Café", "café")])
+def test_db_equal_folds_the_case_of_both_sides_in_the_database(evaluate_tag_condition, value, tag):
+    # Python and PostgreSQL fold "İ" and a final "Σ" differently: lowering the value in Python
+    # and the tag in SQL missed a tag equal to the value
+    from lib.ctes.construct_where_clause import equal_value_sql
+
+    assert evaluate_tag_condition(equal_value_sql("name", value), tag) is True

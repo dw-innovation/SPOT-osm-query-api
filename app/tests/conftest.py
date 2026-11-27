@@ -5,6 +5,7 @@ routes on a real PostGIS database with invented features (`tests/pg_fixture.py`)
 are skipped unless QUERY_API_TEST_DB names a server where they may create a database.
 """
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -82,3 +83,24 @@ def db_client(test_database, monkeypatch):
     monkeypatch.setenv("TABLE_VIEW", "planet")
     app_module.app.config["TESTING"] = True
     return app_module.app.test_client()
+
+
+@pytest.fixture
+def evaluate_tag_condition(test_database):
+    """Evaluate a tag condition of the builder on one row whose tags are `{"name": <tag>}`."""
+    import psycopg2
+    from psycopg2 import sql
+
+    connection = psycopg2.connect(
+        dbname=test_database["name"], user=test_database["user"], password=test_database["password"],
+        host=test_database["host"], port=test_database["port"], connect_timeout=10,
+    )
+
+    def evaluate(condition, tag):
+        with connection.cursor() as cursor:
+            cursor.execute(sql.SQL("SELECT {} FROM (SELECT {}::jsonb AS tags) AS row").format(
+                condition, sql.Literal(json.dumps({"name": tag}))))
+            return cursor.fetchone()[0]
+
+    yield evaluate
+    connection.close()
