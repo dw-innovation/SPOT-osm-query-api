@@ -36,8 +36,7 @@ def construct_nwr_cte(node):
 
     query = sql.SQL(
         """
-        SELECT 
-            {set_id} AS set_id,
+        SELECT
             ST_Transform(geom, {utm}) AS transformed_geom,
             geom,
             ARRAY[primitive_type || '/' || node_id] AS osm_ids,
