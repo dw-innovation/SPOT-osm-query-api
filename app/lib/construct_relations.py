@@ -2,6 +2,7 @@ from collections import defaultdict
 from .errors import SpotQueryError
 from .utils import distance_to_meters
 from .edge_distance import distance_to_edge
+from . import finer_terms
 import os
 from psycopg2 import sql
 
@@ -86,13 +87,25 @@ def construct_edge_condition(edge, id_to_name, id_to_alias=None):
             distance = sql.SQL("({distance} + {source_alias}.edge_margin + {target_alias}.edge_margin)").format(
                 distance=distance, source_alias=source_alias, target_alias=target_alias
             )
-        return sql.SQL(
+        within = sql.SQL(
             "ST_DWithin({source_alias}.transformed_geom, {target_alias}.transformed_geom, {distance})"
         ).format(
             source_alias=source_alias,
             target_alias=target_alias,
             distance=distance,
         )
+        extra = []
+        if edge.get("min_value") is not None:
+            # CAP-c14: at least this far apart (a distance that is a ring, not a disc)
+            try:
+                minimum = sql.Literal(distance_to_meters(edge["min_value"]))
+            except SpotQueryError as error:
+                raise error.where("the minimum distance of the relation")
+            extra.append(sql.SQL("NOT ST_DWithin({s}.transformed_geom, {t}.transformed_geom, {m})").format(
+                s=source_alias, t=target_alias, m=minimum))
+        if edge.get("direction") is not None:
+            extra.append(finer_terms.direction_sql(edge, source_alias, target_alias))   # CAP-c9
+        return sql.SQL(" AND ").join([within] + extra) if extra else within
 
     if edge["type"] == "contains":
         return sql.SQL(
@@ -132,6 +145,8 @@ def order_joins(nodes, edges, id_to_name, id_to_alias=None):
         if edge["source"] == edge["target"]:
             raise ValueError("selfReferencingEdge")
 
+        if not finer_terms.is_joined(edge):
+            continue   # "none within", "at most n": a condition on the source (`count_conditions`)
         condition = construct_edge_condition(edge, id_to_name, id_to_alias)
         neighbours[edge["source"]].append((edge["target"], condition))
         neighbours[edge["target"]].append((edge["source"], condition))
@@ -176,7 +191,37 @@ def order_joins(nodes, edges, id_to_name, id_to_alias=None):
     return groups
 
 
-def construct_matched_query(group, id_to_name, id_to_alias):
+COUNT_ALIAS = "__c"
+
+
+def count_conditions(spot_query, id_to_name, id_to_alias):
+    """{source node id: [SQL conditions]} for the edges that ask for none, or for so many (CAP-c11, CAP-c14):
+    `NOT EXISTS` of a target in the relation, or a count of them between the bounds. The conditions are on the
+    source's alias, so they sit in the join of its group, or on its own rows when it has no join."""
+    found = defaultdict(list)
+    for edge in spot_query.get("edges", []) or []:
+        bounds = finer_terms.count_bounds(edge)
+        if bounds is None:
+            continue
+        aliases = dict(id_to_alias)
+        aliases[edge["target"]] = COUNT_ALIAS
+        relation = construct_edge_condition(edge, id_to_name, aliases)
+        target = sql.Identifier(str(edge["target"]))
+        low, high = bounds
+        if (low, high) == (0, 0):
+            condition = sql.SQL("NOT EXISTS (SELECT 1 FROM {t} {c} WHERE {rel})").format(
+                t=target, c=sql.Identifier(COUNT_ALIAS), rel=relation)
+        else:
+            condition = sql.SQL("(SELECT count(*) FROM {t} {c} WHERE {rel}) >= {low}").format(
+                t=target, c=sql.Identifier(COUNT_ALIAS), rel=relation, low=sql.Literal(low))
+            if high is not None:
+                condition += sql.SQL(" AND (SELECT count(*) FROM {t} {c} WHERE {rel}) <= {high}").format(
+                    t=target, c=sql.Identifier(COUNT_ALIAS), rel=relation, high=sql.Literal(high))
+        found[edge["source"]].append(condition)
+    return found
+
+
+def construct_matched_query(group, id_to_name, id_to_alias, where=()):
     """Build the query that joins one group of related nodes.
 
     The join runs once and emits, for every combination of rows that satisfies
@@ -221,8 +266,9 @@ def construct_matched_query(group, id_to_name, id_to_alias):
                 SELECT DISTINCT {row}.set_name, {row}.osm_ids
                 FROM {from_clause}
                 {joins}
-                CROSS JOIN LATERAL (VALUES {keys}) AS {row}(set_name, osm_ids)"""
+                CROSS JOIN LATERAL (VALUES {keys}) AS {row}(set_name, osm_ids){where}"""
     ).format(
+        where=sql.SQL("\n                WHERE ") + sql.SQL(" AND ").join(where) if where else sql.SQL(""),
         row=sql.Identifier(MATCHED_ROW_ALIAS),
         from_clause=from_clause,
         joins=sql.SQL(" ").join(joins),
@@ -324,11 +370,17 @@ def construct_relations(spot_query):
 
     groups = order_joins(nodes, edges, id_to_name, id_to_alias)
     related_ids = {node_id for group in groups for node_id, _ in group}
+    counted = count_conditions(spot_query, id_to_name, id_to_alias)
+    # a node that is only the target of "none within" or "at most n" edges is not a result of its own
+    only_asked_about = {edge["target"] for edge in edges if not finer_terms.is_joined(edge)} - related_ids
 
     ctes = []
     if groups:
         matched = sql.SQL(" UNION ALL ").join(
-            construct_matched_query(group, id_to_name, id_to_alias) for group in groups
+            construct_matched_query(
+                group, id_to_name, id_to_alias,
+                [c for node_id, _ in group for c in counted.get(node_id, [])])
+            for group in groups
         )
         ctes.append(
             sql.SQL("{matched} AS ({query})").format(
@@ -355,6 +407,10 @@ def construct_relations(spot_query):
             id=sql.Identifier(str(node["id"])),
         )
 
+        if node["id"] in only_asked_about:
+            query_part += sql.SQL(" WHERE false")
+        elif node["id"] not in related_ids and counted.get(node["id"]):
+            query_part += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(counted[node["id"]])
         if node["id"] in related_ids:
             # Keep only the rows that take part in the node's relations
             query_part += sql.SQL(
@@ -368,6 +424,8 @@ def construct_relations(spot_query):
                 name_alias=sql.Identifier(id_to_alias[node["id"]]),
             )
 
+        if node.get("top"):
+            query_part += finer_terms.top_sql(node, sql.Identifier(id_to_alias[node["id"]]))   # CAP-c13
         final_queries.append(query_part)
 
     # Each set is cut where it is made, not afterwards: with a LIMIT inside every branch PostgreSQL

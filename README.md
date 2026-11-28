@@ -197,6 +197,15 @@ A relation's `value` and a cluster's `maxDistance` are read by one parser (`pars
   counts.
 - `intersects`: the two objects meet or cross, share at least one point (`ST_Intersects`): a street and
   the river it crosses, two streets at a corner, a bridge over a river. No direction.
+- Finer terms (all optional, an edge that has one keeps its direction, the source is what the result is about):
+  `direction` on a distance edge (eight compass words: the source lies within 45 degrees of that direction of the
+  target, centroids, grid north of the UTM zone), `min_value` (at least that far apart), `negate` (no object of the
+  target in the relation: "no pharmacy within 300 m"; the target is then no result), `min_count` / `max_count` (at
+  least / at most so many of the target; "at most" includes none). On a node: `size` (`min_area`, `max_area` as
+  `1 ha`, `5000 m2`, `2 km2` for polygons, `min_length`, `max_length` for lines) and `top` (`n` up to 100, `by`
+  `area`, `length` or `distance` to the node `to`, `order`): only the n biggest, longest or nearest of that set, after
+  its relations. On the area: `part` (`north` ... `northwest`, `center`) cuts a named area's outline to a half, a
+  quarter or its middle third before the search. Errors: `invalidEdge`, `invalidSize`, `invalidTop`, `invalidAreaPart`.
 - A cluster is one feature per DBSCAN group, whatever tags its members have: the centre of its
   members, their ids in a fixed order, and the tags all members share.
 - The area: an outline (a GeoJSON geometry; a Feature or FeatureCollection is unwrapped) or a

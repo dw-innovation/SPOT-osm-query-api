@@ -21,7 +21,7 @@ import os
 
 
 from .ctes.construct_search_area import AreaInvalidError, construct_search_area_geometry
-from . import area_kinds
+from . import area_kinds, finer_terms
 from .errors import SpotQueryError
 
 """
@@ -426,6 +426,19 @@ def unwrap_area_feature(spot_query):
     geometry = area.get("geometry") if isinstance(area, dict) else None
     if not isinstance(geometry, dict):
         return spot_query
+    _unwrap_geometry(area, geometry)
+    part = area.get("part")
+    if part and area.get("type") == "area" and isinstance(area.get("geometry"), dict):
+        # CAP-c8: the north of Hamburg, the middle of Lyon: the outline is cut to that part first
+        try:
+            area["geometry"] = finer_terms.cut_area_part(area["geometry"], str(part).lower())
+            area.pop("part")
+        except Exception:
+            pass   # a part that is none of the eight or the centre, an outline that is no polygon: left to the checks
+    return spot_query
+
+
+def _unwrap_geometry(area, geometry):
     if geometry.get("type") == "FeatureCollection":
         parts = [feature.get("geometry") for feature in geometry.get("features") or []
                  if isinstance(feature, dict)]
@@ -437,10 +450,9 @@ def unwrap_area_feature(spot_query):
             for part in parts:
                 polygons += [part["coordinates"]] if part["type"] == "Polygon" else part["coordinates"]
             area["geometry"] = {"type": "MultiPolygon", "coordinates": polygons}
-            return spot_query
+            return
     if geometry.get("type") == "Feature" and isinstance(geometry.get("geometry"), dict):
         area["geometry"] = geometry["geometry"]
-    return spot_query
 
 
 def response_area(spot_query):
@@ -762,6 +774,7 @@ def validate_spot_query(spot_query):
 
     node_ids = {node["id"] for node in nodes}
     node_names = {node["name"] for node in nodes}
+    names = {node["id"]: node["name"] for node in nodes}
 
     if len(node_ids) != len(nodes):
         raise ValueError("duplicateNodeIds")
@@ -787,6 +800,15 @@ def validate_spot_query(spot_query):
             raise ValueError("duplicateOrInvertedEdge")
 
         seen_edges.add(edge_tuple)
+        finer_terms.check_edge_options(
+            edge, f"the relation between '{names.get(source)}' and '{names.get(target)}'")
+
+    for node in nodes:
+        finer_terms.check_node_options(node, node_ids)
+
+    part = (spot_query.get("area") or {}).get("part") if isinstance(spot_query.get("area"), dict) else None
+    if part is not None and str(part).lower() not in finer_terms.PARTS:
+        raise SpotQueryError("invalidAreaPart", f"the part '{part}' is none of {', '.join(finer_terms.PARTS)}")
 
     check_values(spot_query)
 
@@ -891,7 +913,7 @@ def clean_spot_query(spot_query):
 
     for edge in edges:
         source, target = edge.get("source"), edge.get("target")
-        if edge.get("type") != "contains" and source >= target:
+        if edge.get("type") != "contains" and not finer_terms.has_options(edge) and source >= target:
             edge["source"], edge["target"] = target, source
 
     sorted_edges = sorted(edges, key=lambda x: (min(x["source"], x["target"]), max(x["source"], x["target"])))

@@ -4,6 +4,7 @@ from flask import g
 from .construct_where_clause import construct_cte_where_clause
 from ..edge_distance import distance_to_edge, edge_margin_sql
 from ..speed import setting
+from ..finer_terms import size_sql
 
 
 def relation_members_only_relation() -> bool:
@@ -60,6 +61,10 @@ def construct_nwr_query(node):
                 WHERE spot_pm.member_type = 'way' AND spot_pm.member_id = {table_view}.node_id
                   AND ({filters})))"""
         ).format(filters=filters, table_view=table_view)
+
+    size = size_sql(node, g.utm)   # CAP-c10: "bigger than 1 ha", "longer than 2 km"
+    if size is not None:
+        filters = sql.SQL("({filters}) AND {size}").format(filters=filters, size=size)
 
     query = sql.SQL(
         """
