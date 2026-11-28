@@ -195,6 +195,8 @@ A relation's `value` and a cluster's `maxDistance` are read by one parser (`pars
   zone of the area's centre (`DISTANCE_TO_EDGE` measures lines from their edge).
 - `contains`: the source contains the target, its outline included (`ST_Covers`); the direction
   counts.
+- `intersects`: the two objects meet or cross, share at least one point (`ST_Intersects`): a street and
+  the river it crosses, two streets at a corner, a bridge over a river. No direction.
 - A cluster is one feature per DBSCAN group, whatever tags its members have: the centre of its
   members, their ids in a fixed order, and the tags all members share.
 - The area: an outline (a GeoJSON geometry; a Feature or FeatureCollection is unwrapped) or a

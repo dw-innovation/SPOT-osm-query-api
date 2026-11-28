@@ -60,7 +60,8 @@ def construct_edge_condition(edge, id_to_name, id_to_alias=None):
         when not given.
 
     Returns:
-      psycopg2.sql.Composed: `ST_DWithin(...)` for a "distance" edge, `ST_Covers(source,
+      psycopg2.sql.Composed: `ST_DWithin(...)` for a "distance" edge, `ST_Intersects(source,
+      target)` for an "intersects" edge (CAP-c6: they meet or cross), `ST_Covers(source,
       target)` for a "contains" edge: the source (the park) covers the target (the
       playground), boundary included, on the stored geometries (WGS84: a test of position,
       which a projection would only blur at the outline). It used to be a symmetric `ST_Intersects`, so a
@@ -96,6 +97,13 @@ def construct_edge_condition(edge, id_to_name, id_to_alias=None):
     if edge["type"] == "contains":
         return sql.SQL(
             "ST_Covers({source_alias}.geom, {target_alias}.geom)"
+        ).format(source_alias=source_alias, target_alias=target_alias)
+
+    if edge["type"] == "intersects":
+        # two objects that meet or cross: a street and the river it crosses, a bridge over a river, two
+        # streets at a corner. Without direction; on the stored geometries, like "contains".
+        return sql.SQL(
+            "ST_Intersects({source_alias}.geom, {target_alias}.geom)"
         ).format(source_alias=source_alias, target_alias=target_alias)
 
     raise ValueError("unknownEdgeType")
@@ -223,10 +231,10 @@ def construct_matched_query(group, id_to_name, id_to_alias):
 
 
 def edge_kinds(spot_query):
-    """{node id: the kinds of edge ("distance", "contains") it is on}, for the nodes that have edges.
+    """{node id: the kinds of edge ("distance", "contains", "intersects") it is on}, for the nodes that have edges.
 
     The indexes a node needs when its objects are put in a temporary table (`lib/constructor.py`):
-    "distance" reads `transformed_geom`, "contains" reads `geom`.
+    "distance" reads `transformed_geom`, "contains" and "intersects" read `geom`.
     """
     kinds = defaultdict(set)
     for edge in spot_query.get("edges", []) or []:
@@ -245,6 +253,8 @@ def construct_relations(spot_query):
       where the distance is parsed and normalized to meters via `distance_to_meters`.
     - `"contains"`: Uses `ST_Covers(source.geom, target.geom)`: the
       source contains the target (direction kept, see `clean_spot_query`).
+    - `"intersects"`: Uses `ST_Intersects(source.geom, target.geom)`: the two share a point
+      (they cross, touch or overlap); no direction.
 
     A row of a node that has edges is part of the result if there is a
     combination of rows, one from each node it is connected to directly or
@@ -275,7 +285,7 @@ def construct_relations(spot_query):
             {
               "source": <node_id>,
               "target": <node_id>,
-              "type": "distance" | "contains",
+              "type": "distance" | "contains" | "intersects",
               # required when type == "distance"; examples: "50m", "0.2km"
               "value": <str|number>
             },

@@ -74,7 +74,7 @@ def construct_plan(spot_query, temp_tables=False):
             table=table, query=construct_node_query(node)))
         if "distance" in kinds[node["id"]]:
             setup.append(sql.SQL("CREATE INDEX ON {table} USING gist (transformed_geom)").format(table=table))
-        if "contains" in kinds[node["id"]]:
+        if kinds[node["id"]] & {"contains", "intersects"}:
             setup.append(sql.SQL("CREATE INDEX ON {table} USING gist (geom)").format(table=table))
         setup.append(sql.SQL("ANALYZE {table}").format(table=table))
         ctes.append(sql.SQL("{id} AS NOT MATERIALIZED (SELECT * FROM {table})").format(

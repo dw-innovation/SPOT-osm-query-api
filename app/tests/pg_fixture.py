@@ -90,6 +90,9 @@ FEATURES = [
     ("node", 605, {"amenity": "school"}, "POINT(7.0010 50.00672)"),
     ("way", 706, {"waterway": "river"}, "LINESTRING(7.0000 50.0005, 7.0020 50.0005)"),
     ("node", 606, {"amenity": "school"}, "POINT(7.0010 50.00100)"),
+    # CAP-c6: a residential street that crosses the first river (705) at 7.0010/50.0060, one that does not
+    ("way", 711, {"highway": "residential", "name": "Querstrasse"}, "LINESTRING(7.0010 50.0055, 7.0010 50.0065)"),
+    ("way", 712, {"highway": "residential", "name": "Fernstrasse"}, "LINESTRING(7.0100 50.0010, 7.0120 50.0010)"),
     # three picnic tables about 10 m apart, each tagged differently
     ("node", 911, {"leisure": "picnic_table"}, "POINT(7.01850 50.00600)"),
     ("node", 912, {"leisure": "picnic_table", "covered": "yes"}, "POINT(7.01864 50.00600)"),
