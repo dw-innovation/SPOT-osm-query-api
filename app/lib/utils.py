@@ -621,6 +621,17 @@ def calculate_area_size(db) -> float:
         cursor.execute(query)
         size, g.area["search_area_hex"] = cursor.fetchone()
         return size
+    box = g.area.get("bbox") if g.area["type"] == "bbox" else None
+    if box and float(box[2]) - float(box[0]) >= 180:
+        # a box 180° wide or more, measured whole, is a ring that runs once round the globe: its size came out
+        # a fraction of the true one (a box the whole width wide and ±60° high: 69 M km² for 442 M km²). Cut
+        # into slices of 30° of longitude, each measured as geography, and added up.
+        query = sql.SQL(
+            "SELECT sum(ST_Area(ST_Segmentize(ST_Intersection(({area}), ST_MakeEnvelope(x, -90, x + 30, 90, 4326)), 1)"
+            "::geography)) FROM generate_series(-180, 150, 30) AS x"
+        ).format(area=area)
+        cursor.execute(query)
+        return cursor.fetchone()[0]
     query = sql.SQL("SELECT ST_Area(ST_Segmentize(({area}), 1)::geography)").format(area=area)
     cursor.execute(query)
 
