@@ -49,6 +49,7 @@ def stale(test_database):
     current function's source: what a deployment that replaced the function and did not rebuild had."""
     connection = connect(test_database)
     cursor = connection.cursor()
+    cursor.execute("DROP INDEX IF EXISTS planet_tag_tokens_gin")     # a loaded database has made it already
     cursor.execute(OLD_FUNCTION)
     cursor.execute("CREATE INDEX planet_tag_tokens_gin ON planet USING gin (spot_tag_tokens(tags))")
     cursor.execute(function_of_the_file())          # the new body, the index not rebuilt
