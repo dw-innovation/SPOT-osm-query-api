@@ -193,6 +193,12 @@ def test_a_need_that_cannot_be_read_is_a_400(db_client, installed):
     assert "invalidOpeningHours" in str(answer.get_json())
 
 
+@pytest.mark.parametrize("value", ["open 24/7", "24 hours", "Open 24 hours", "always", "around the clock"])
+def test_open_around_the_clock_is_the_24_7_equality(db_client, installed, value):
+    assert oh.always_open(value) is True
+    assert ids(run(db_client, kiosks(value))) == {971}
+
+
 def test_the_sql_of_a_search_names_the_function(db_client, installed):
     answer = run(db_client, kiosks("open now"), route="/get-pg-query")
     assert answer.status_code == 200 and "spot_open_at" in answer.get_data(as_text=True)

@@ -65,6 +65,14 @@ def _clock(token: str) -> Optional[int]:
     return hour * 60 + minute
 
 
+_ALWAYS = re.compile(r"^(open\s+)?(24\s*/\s*7|24\s*hours|around the clock|always)$")
+
+
+def always_open(value) -> bool:
+    """"open 24/7", "24 hours", "always": the tag's own word for it is `24/7`, so the test is that equality."""
+    return isinstance(value, str) and bool(_ALWAYS.match(" ".join(value.lower().split())))
+
+
 def now() -> datetime:
     pinned = os.getenv("OPENING_HOURS_NOW", "").strip()
     zone = ZoneInfo(os.getenv("OPENING_HOURS_TIMEZONE", "Europe/Berlin").strip() or "Europe/Berlin")
@@ -78,7 +86,7 @@ def parse_need(value) -> Optional[Need]:
 
     Raises SpotQueryError "invalidOpeningHours" for a value that starts with "open" or is "now" but cannot be read.
     """
-    if not isinstance(value, str):
+    if not isinstance(value, str) or always_open(value):
         return None
     text = " ".join(value.lower().replace(",", " ").split())
     starts_open = text == "open" or text.startswith("open ") or text == "now"

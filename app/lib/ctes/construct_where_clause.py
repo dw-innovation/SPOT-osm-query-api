@@ -4,7 +4,7 @@ from psycopg2 import sql
 
 from ..utils import LENGTH_KEYS, filter_value, is_any
 from ..speed import name_index_ready, tag_tokens_ready
-from ..opening_hours import KEY as OPENING_HOURS_KEY, open_at_sql, parse_need
+from ..opening_hours import KEY as OPENING_HOURS_KEY, always_open, open_at_sql, parse_need
 from .construct_search_area import construct_search_area_filter
 
 def construct_cte_where_clause(filters):
@@ -340,6 +340,8 @@ def construct_filter(filter, tokens=False):
 
     if key == OPENING_HOURS_KEY and operator in ("=", "~"):
         # "open now", "open Sunday 14:30" (CAP-c4): read by spot_open_at; any other value stays an equality
+        if always_open(value):
+            return equal_value_sql(key, "24/7", tokens)
         need = parse_need(value)
         if need is not None:
             return open_at_sql(need)
