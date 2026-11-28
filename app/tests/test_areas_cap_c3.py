@@ -183,7 +183,12 @@ def test_db_a_large_area_with_few_objects_runs(db_client, monkeypatch):
     # the box of the fixture is about 1.6 km²; a cap of 1 km² made it too large before
     monkeypatch.setenv("MAX_AREA", "1")
     monkeypatch.setenv("AREA_COUNT_LIMIT", "5")
-    assert found(run(db_client, [CAFE])) == {"cafe": {"node/101", "node/102", "node/103"}}
+    answer = run(db_client, [CAFE])
+    assert found(answer) == {"cafe": {"node/101", "node/102", "node/103"}}
+    # the answer says it was counted: the size was measured above the cap
+    assert answer.get_json()["counted"] == {"areaKm2": pytest.approx(1.6, abs=0.1), "counts": {"cafe": 3}}
+    monkeypatch.setenv("MAX_AREA", "5000")
+    assert "counted" not in run(db_client, [CAFE]).get_json()
 
 
 def test_db_a_large_area_with_too_many_objects_says_how_many(db_client, monkeypatch):

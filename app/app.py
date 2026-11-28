@@ -446,7 +446,7 @@ def run_spot_query_route():
         cleaned_spot_query = clean_spot_query(data)
         set_area(cleaned_spot_query)
         timer.add_checkpoint("area_setting")
-        check_area_surface(db, cleaned_spot_query)
+        counted = check_area_surface(db, cleaned_spot_query)
         timer.add_checkpoint("area_check")
 
         use_temp = temp_tables_enabled(db)
@@ -526,6 +526,8 @@ def run_spot_query_route():
                 else {}
             ),
             **({"area": area_value} if area_value is not None else {}),
+            # an area larger than MAX_AREA was counted first and held few enough objects (CAP-c3)
+            **({"counted": {"areaKm2": round(g.area["area_km2"], 1), "counts": counted}} if counted is not None else {}),
             "sets": {"distinct_sets": distinct_set_names, "stats": set_name_counts},
             **(
                 {

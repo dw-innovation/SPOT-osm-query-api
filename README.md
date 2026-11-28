@@ -145,7 +145,8 @@ the previous version cannot read, gets a new version (`$id` and file name).
 first (`AREA_COUNT`): every node's objects in the area, each count stopping at `AREA_COUNT_LIMIT` +
 1 (10,000), all within `AREA_COUNT_TIMEOUT` (5 s). When no node has more, the search runs at any
 size (a rare object in a whole country); otherwise the 422 `areaExceedsLimit` says how many there
-are (`counts`, `detail`), so the user can name a smaller area.
+are (`counts`, `detail`), so the user can name a smaller area. A search that ran after counting says so in
+its answer: `counted` with `areaKm2` and the `counts` per node.
 
 ### Distances
 
