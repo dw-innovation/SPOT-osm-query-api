@@ -1,4 +1,4 @@
-"""INF20: one versioned IMR schema (schemas/imr.v1.json) in two forms, used by the routes."""
+"""INF20: one versioned IMR schema (schemas/imr.v2.json) in two forms, used by the routes."""
 
 import copy
 
@@ -25,8 +25,8 @@ def valid(check, data):
 
 
 def test_the_schema_is_versioned():
-    assert imr_schema.SCHEMA["$id"] == "urn:spot:imr:v1"
-    assert imr_schema.SCHEMA_FILE.name == "imr.v1.json"
+    assert imr_schema.SCHEMA["$id"] == "urn:spot:imr:v2"
+    assert imr_schema.SCHEMA_FILE.name == "imr.v2.json"
 
 
 @pytest.mark.parametrize("area", [POLYGON, BOX], ids=["polygon", "box"])

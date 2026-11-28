@@ -24,7 +24,7 @@ BODY = {"area": {"type": "bbox", "bbox": BOX},
 def test_a_database_that_is_down_is_a_503(client, monkeypatch, route, error):
     import app as app_module
 
-    def fail(db):
+    def fail(db, *args):
         raise error
 
     monkeypatch.setattr(app_module, "check_area_surface", fail)
@@ -39,7 +39,7 @@ def test_a_database_that_is_down_is_a_503(client, monkeypatch, route, error):
 def test_a_query_the_database_refused_stays_a_500(client, monkeypatch):
     import app as app_module
 
-    def fail(db):
+    def fail(db, *args):
         raise psycopg2.ProgrammingError("syntax error")
 
     monkeypatch.setattr(app_module, "check_area_surface", fail)

@@ -101,6 +101,7 @@ def test_get_pg_query_returns_the_sql(db_client):
 
 def test_an_area_over_the_size_limit(db_client, monkeypatch):
     monkeypatch.setenv("MAX_AREA", "1")
+    monkeypatch.setenv("AREA_COUNT", "off")   # with counting first it runs (CAP-c3)
     answer = run(db_client, [CAFE])
     assert answer.status_code == 422 and answer.get_json()["message"] == "areaExceedsLimit"
 

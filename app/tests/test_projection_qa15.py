@@ -45,6 +45,7 @@ def test_db_the_cap_measures_on_the_spheroid(db_client, monkeypatch):
     # 0.8 x 0.6 degrees at 60° N: 2,957.1 km² on the spheroid, 2,955.1 km² in UTM zone 32
     box = {"type": "bbox", "bbox": [10.0, 60.0, 10.8, 60.6]}
     cafe = [node(0, "cafe", leaf("amenity", "cafe"))]
+    monkeypatch.setenv("AREA_COUNT", "off")   # the cap itself; counting first is CAP-c3's
     monkeypatch.setenv("MAX_AREA", "2958")
     assert run(db_client, cafe, area=box).status_code == 200
     monkeypatch.setenv("MAX_AREA", "2956")
@@ -58,6 +59,7 @@ def test_db_the_cap_measures_on_the_spheroid(db_client, monkeypatch):
     [-179.0, 0.0, 179.0, 0.04],     # 358° wide: its long edges as great circles took the short way
     [-90.0, 0.0, 90.0, 1.0],        # exactly 180° wide: "Antipodal edge detected", a 500
 ])
-def test_db_the_cap_holds_for_wide_boxes(db_client, bbox):
+def test_db_the_cap_holds_for_wide_boxes(db_client, bbox, monkeypatch):
+    monkeypatch.setenv("AREA_COUNT", "off")
     answer = run(db_client, [node(0, "cafe", leaf("amenity", "cafe"))], area={"type": "bbox", "bbox": bbox})
     assert answer.status_code == 422 and answer.get_json()["message"] == "areaExceedsLimit", answer.get_json()

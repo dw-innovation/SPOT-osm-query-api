@@ -1,4 +1,4 @@
-"""The IMR contract: schemas/imr.v1.json, in its two forms.
+"""The IMR contract: schemas/imr.v2.json, in its two forms.
 
 - `RESOLVED` (the schema's root): what /run-spot-query and /get-pg-query accept. The area is
   resolved to a GeoJSON geometry or a box, and there is at least one node.
@@ -17,7 +17,7 @@ from pathlib import Path
 from jsonschema import Draft7Validator
 from jsonschema.exceptions import ValidationError, best_match
 
-SCHEMA_FILE = Path(__file__).resolve().parent.parent / "schemas" / "imr.v1.json"
+SCHEMA_FILE = Path(__file__).resolve().parent.parent / "schemas" / "imr.v2.json"
 
 with open(SCHEMA_FILE, "r", encoding="utf-8") as file:
     SCHEMA = json.load(file)

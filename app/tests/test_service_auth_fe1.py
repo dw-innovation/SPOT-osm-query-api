@@ -102,7 +102,7 @@ def test_a_box_of_no_width_elsewhere_stays_as_it_was():
 def test_qa13_a_database_error_is_not_sent(client, monkeypatch, route):
     import app as app_module
 
-    def fail(db):
+    def fail(db, *args):
         raise psycopg2.ProgrammingError('relation "secret_table" does not exist LINE 1: SELECT password FROM users')
 
     monkeypatch.setattr(app_module, "check_area_surface", fail)
@@ -122,12 +122,14 @@ AREA = lambda geometry: {"type": "area", "value": "Invented", "geometry": geomet
 def test_qa4_a_bow_tie_is_measured_as_the_surface_it_covers(db_client, monkeypatch):
     # its two lobes are about 2 x 5,000,000 km2; as written, the two signed halves cancelled out
     monkeypatch.setenv("MAX_AREA", "5000")
+    monkeypatch.setenv("AREA_COUNT", "off")   # the cap itself; counting first is CAP-c3's
     answer = run(db_client, [CAFE], area=AREA(BOWTIE))
     assert answer.status_code == 422 and answer.get_json()["message"] == "areaExceedsLimit"
 
 
 def test_qa4_the_limit_holds_for_get_pg_query_too(db_client, monkeypatch):
     monkeypatch.setenv("MAX_AREA", "1")
+    monkeypatch.setenv("AREA_COUNT", "off")
     answer = run(db_client, [CAFE], route="/get-pg-query")
     assert answer.status_code == 422 and answer.get_json()["message"] == "areaExceedsLimit"
 

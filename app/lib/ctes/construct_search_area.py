@@ -38,6 +38,8 @@ def construct_search_area_geometry(from_geojson=False):
         - Reads the area from `flask.g.area`:
             - "bbox": coordinates from `g.area["bbox"]`.
             - "area": a GeoJSON geometry from `g.area["geometry"]`.
+            - "circle", "along", "areas" (imr.v2): the outline `calculate_area_size` made
+              (`lib/area_kinds.py`).
     """
     try:
         area_type = g.area["type"]
@@ -72,6 +74,12 @@ def construct_search_area_geometry(from_geojson=False):
             ).format(
                 searchAreaGeometry=sql.Literal(g.area["geometry"]),
             )
+        # a circle, a band along a line, several areas (imr.v2, CAP-c3): the outline the size check made
+        if area_type in ("circle", "along", "areas"):
+            if g.area.get("search_area_hex"):
+                return sql.SQL("{}::geometry").format(sql.Literal(g.area["search_area_hex"]))
+            from ..area_kinds import outline_sql
+            return outline_sql(g.area, for_search=True)
     except Exception as e:
         raise AreaInvalidError(e)
 

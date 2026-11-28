@@ -46,7 +46,11 @@ docker run -p 5000:5000 \
 | `DATABASE_PORT` | Port for the DB connection. |
 | `SERVICE_TOKEN_SECRET` | **Secret**, 16 characters or more, shared by the SPOT services (`JWT_SECRET` is read when this is unset). Every route but `/health` needs `Authorization: Bearer <service token>` signed with it (HS256, claims `iss` `spot`, `sub`, `scope`, `exp`; `app/service_auth.py`, FE1, QA5); the service does not start without it. `python app/service_auth.py mint --sub monitor --scope monitor --days 90` makes a read-only token for a monitor. |
 | `PORT` | Not read: the image listens on port 5000 (`app/gunicorn.conf.py`); map it with `docker run -p`. |
-| `MAX_AREA` | Largest search area in km² (default: `5000`); measured on the outline made valid (a bow-tie is not smaller than its two halves), for `/run-spot-query` and `/get-pg-query`. An outline that is not a Polygon or MultiPolygon is a 422 `areaInvalid`. |
+| `MAX_AREA` | Largest search area in km² that is searched without counting first (default: `5000`); measured on the spheroid, on the outline made valid (a bow-tie is not smaller than its two halves), for `/run-spot-query` and `/get-pg-query`. An outline that is not a Polygon or MultiPolygon is a 422 `areaInvalid`. |
+| `AREA_COUNT` | `on` (default): an area larger than `MAX_AREA` is searched when every node has at most `AREA_COUNT_LIMIT` objects in it (counted first); else the 422 `areaExceedsLimit` with `counts`, `detail` and `areaKm2`. `off`: the fixed cap of before. |
+| `AREA_COUNT_LIMIT` | Objects per node an area larger than `MAX_AREA` may hold (default: `10000`); each count stops one above it. |
+| `AREA_COUNT_TIMEOUT` | Milliseconds the counts of one search may take together (default: `5000`); a count that takes longer refuses the area (`areaExceedsLimit`). |
+| `MAX_AREA_COUNTED` | km² beyond which nothing is counted and the area is refused (default: `0`, no such limit). |
 | `TIMEOUT` | **Required.** Statement timeout of a query in ms (the code's fallback is `20000`). |
 | `SERVICE_AUTH` | `on` (default) or `off`: **no authentication**, local development only. `AUTH_ENABLED=false` is read as `off` (the old setting, which defaulted to `false`). |
 | `ENVIRONMENT` | `development` adds the generated SQL to each answer (default: `production`). |
@@ -99,20 +103,49 @@ The SQL `/run-spot-query` would run for the query, as text (for debugging).
 
 ### The IMR schema
 
-`app/schemas/imr.v1.json` is the contract for the queries this API takes (JSON Schema, draft 07),
+`app/schemas/imr.v2.json` is the contract for the queries this API takes (JSON Schema, draft 07),
 in two forms:
 
 - the schema's root: what `/run-spot-query` and `/get-pg-query` accept. The area is resolved: a
-  GeoJSON `geometry` for `type: area`, the `bbox` (4 numbers) for `type: bbox`;
+  GeoJSON `geometry` for `type: area`, the `bbox` (4 numbers) for `type: bbox`, the `center`
+  ([lon, lat]) for `type: circle`, the line's `geometry` for `type: along`, every part resolved
+  for `type: areas`;
 - `definitions.Draft`: what `/validate-spot-query` accepts, the form the NLP API and the
-  frontend's chat conversion produce before the frontend resolves the area (an area by name, a
-  bbox area without its box, no nodes for an answer with nothing to search).
+  frontend's chat conversion produce before the frontend resolves the area (an area, a circle's
+  place or a line by name, a bbox area without its box, no nodes for an answer with nothing to
+  search).
+
+The kinds of area (v2 added the last three, CAP-c3; `app/lib/area_kinds.py`):
+
+| `type` | what is searched | resolved by |
+|---|---|---|
+| `area` | the outline (`geometry`, Polygon or MultiPolygon), simplified by 0.001° | `geometry` |
+| `bbox` | the box (`bbox`), two boxes across the date line | `bbox` |
+| `circle` | everything within `radius` (a length: `"2 km"`) of `center` ([lon, lat]), on the spheroid | `center` |
+| `along` | everything within `radius` of `geometry` (a road or a river as a line; any geometry) | `geometry` |
+| `areas` | any of 2 to 10 areas (`areas`, each of type area, circle or along) | every part |
+
+`value` names the place, the line or the area as the user wrote it. An object is found when it
+touches the area (`ST_Intersects`). The answer's `area` echoes, for a circle, a band and several
+areas, the `outline` the search tested (GeoJSON text) and the `area_km2`. A radius that is not a
+length above 0 is a 400 `invalidRadius`; an area by name without its centre, line or outline a 400
+`areaNotResolved`.
+
+**v1 to v2.** Every v1 document is a v2 document as it is (the 165 gold IMRs are checked in
+`tests/test_areas_cap_c3.py`): nothing stored needs rewriting. A reader that still holds the v1
+copy cannot read the three new kinds, which is why the version changed.
 
 Fields the services add for display (`display_name` on nodes, `spatial_term` on edges) are part of
 the schema; other extra fields are allowed and ignored. The NLP API, the frontend, the chat API and
 the end-to-end benchmark keep byte-identical copies with a drift check, so change the file here
-first and copy it on. A change that rejects what the previous version accepted gets a new version
-(`$id` and file name).
+first and copy it on. A change that rejects what the previous version accepted, or that a reader of
+the previous version cannot read, gets a new version (`$id` and file name).
+
+**Large areas.** An area up to `MAX_AREA` (5,000 km²) is searched as it is. A larger one is counted
+first (`AREA_COUNT`): every node's objects in the area, each count stopping at `AREA_COUNT_LIMIT` +
+1 (10,000), all within `AREA_COUNT_TIMEOUT` (5 s). When no node has more, the search runs at any
+size (a rare object in a whole country); otherwise the 422 `areaExceedsLimit` says how many there
+are (`counts`, `detail`), so the user can name a smaller area.
 
 ### Distances
 
@@ -197,7 +230,7 @@ Every answer is JSON. A failure has `{"status": "error", "errorType", "message"}
 | Status | `errorType` | When |
 |--------|-------------|------|
 | 400 | `spot_queryInvalid` | The query does not fit the schema (`schemaInvalid: <reason> (at <place>)`), its area was never looked up (`areaNotResolved: ...`: an area by name without its outline, a map view without its box), or a check after it fails: duplicate node names or ids, a broken edge, a node without filters, or a value the query cannot convert. The message starts with a code, e.g. `duplicateNodeNames` or `invalidDistance: '5 minutes' is a travel time; SPOT searches by distance (m, km, ft, mi) (the distance between 'cafe' and 'pharmacy')`. `/validate-spot-query` runs the same checks, so what validates also builds. |
-| 422 | `areaInvalid` | The area cannot be read, or is larger than `MAX_AREA` (message `areaExceedsLimit`). |
+| 422 | `areaInvalid` | The area cannot be read, or is larger than `MAX_AREA` and holds more than `AREA_COUNT_LIMIT` objects of a node (message `areaExceedsLimit`, with `detail`, `counts` and `areaKm2` when it was counted). |
 | 504 | `queryTimeout` | The query ran longer than `TIMEOUT` ms (a 408 before Lodestar). |
 | 400, 404, 405, 415 | `badRequest`, `notFound`, `methodNotAllowed`, `unsupportedMediaType` | A body that is not valid JSON (400), an unknown route, a wrong method, a body whose `Content-Type` is not `application/json` (415). |
 | 401 | `unauthenticated` | No valid service token (missing, expired, wrong signature or scope). `/health` needs none. |

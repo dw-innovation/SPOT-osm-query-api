@@ -21,6 +21,7 @@ import os
 
 
 from .ctes.construct_search_area import AreaInvalidError, construct_search_area_geometry
+from . import area_kinds
 from .errors import SpotQueryError
 
 """
@@ -407,6 +408,7 @@ def check_area_resolved(spot_query):
         )
     if area.get("type") == "bbox" and area.get("bbox") in (None, []):
         raise SpotQueryError("areaNotResolved", "the map view's box (bbox) is missing; send the box of the view")
+    area_kinds.check_part_resolved(area)
 
 
 def unwrap_area_feature(spot_query):
@@ -460,6 +462,8 @@ def response_area(spot_query):
         summary["bbox"] = area.get("bbox")
     elif area.get("geometry"):
         summary["bbox"] = list(shape(json.loads(area["geometry"])).bounds)
+    elif area.get("outline"):
+        summary["bbox"] = list(shape(json.loads(area["outline"])).bounds)
     return summary
 
 
@@ -497,32 +501,46 @@ def set_area(data: str) -> None:
 
         elif type == "area":
             g.area["type"] = "area"
-            geometry = data["area"]["geometry"]
-            if not isinstance(geometry, dict) or geometry.get("type") not in ("Polygon", "MultiPolygon"):
-                # a line or a point has no surface: it passed the size limit with 0 km² (QA4)
-                raise ValueError(f"the outline must be a Polygon or MultiPolygon, not {geometry.get('type') if isinstance(geometry, dict) else None!r}")
-            g.area["geometry"] = json.dumps(geometry).replace("\\\"", "\"")
+            part = area_kinds.part_of(data["area"])
+            g.area["geometry"] = part["geometry"]
 
-            polygon = shape(geometry)
-            centroid = polygon.centroid
+            centroid = part["shape"].centroid
             g.area["center"] = [centroid.x, centroid.y]
             g.utm = get_utm(centroid.x, centroid.y)
+
+        elif type in area_kinds.NEW_KINDS:
+            # a circle, a band along a line, several areas (imr.v2, CAP-c3): distances are measured
+            # in the UTM zone of their centre, as for an outline
+            g.area.update(area_kinds.set_area_kind(data["area"]))
+            g.utm = get_utm(*g.area["center"])
+        else:
+            raise ValueError(f"unknown area type {type!r}")
+    except SpotQueryError:
+        raise   # a radius that is not a length: a 400 with its reason
     except Exception as e:
         print(f"An error occurred in area.py: {e}")
         raise AreaInvalidError(e)
 
 
-def check_area_surface(db):
+def check_area_surface(db, spot_query=None):
     """Validate that the selected area does not exceed the configured size limit.
 
     Uses the current `g.area` and `g.utm` to compute the area (in m²) and compares
-    it to `MAX_AREA` (in km²) taken from the environment (default: 5000).
+    it to `MAX_AREA` (in km²) taken from the environment (default: 5000). A larger area is
+    refused with "areaExceedsLimit", unless the query is given and counting first is on
+    (`AREA_COUNT`, CAP-c3): then the objects of every node are counted in the area and the
+    search runs when each node has at most `AREA_COUNT_LIMIT` (`lib/area_kinds.py`).
 
     Args:
         db (psycopg2.extensions.connection): Open database connection.
+        spot_query (dict | None): The cleaned query, for counting.
+
+    Returns:
+        dict | None: The counts per node when the area was counted, else None.
 
     Raises:
-        AreaInvalidError: If the area is larger than the allowed maximum.
+        AreaInvalidError: If the area is larger than the allowed maximum (`area_kinds.AreaTooLarge`
+            when it was counted: the message is "areaExceedsLimit" and it carries the counts).
     """
     try:
         area = calculate_area_size(db)
@@ -538,11 +556,19 @@ def check_area_surface(db):
         raise AreaInvalidError("the outline could not be read as a geometry") from None
 
     area_sqkm = area / 1e6
+    g.area["area_km2"] = round(area_sqkm, 3)
 
     max_area = int(os.getenv("MAX_AREA", 5000))
 
-    if area_sqkm > max_area:
+    if area_sqkm <= max_area:
+        return None
+    ceiling = area_kinds.counted_ceiling_km2()
+    if spot_query is None or not area_kinds.count_first_enabled() or (ceiling > 0 and area_sqkm > ceiling):
         raise AreaInvalidError("areaExceedsLimit")
+    try:
+        return area_kinds.count_nodes(db, spot_query, area_sqkm)
+    except area_kinds.AreaTooLarge as too_large:
+        raise AreaInvalidError(too_large) from None
 
 
 def calculate_area_size(db) -> float:
@@ -550,7 +576,10 @@ def calculate_area_size(db) -> float:
 
     Measured on the spheroid (`geography`), so the size is right anywhere: it used to be
     measured in the UTM zone of the area's centre, which stretches an area far from that
-    zone's middle and failed for polar areas.
+    zone's middle and failed for polar areas. For an outline, a circle, a band along a line and
+    several areas it also makes the outline the search tests against, once, and keeps it in
+    `g.area["search_area_hex"]` (for a circle, a band or several areas also as GeoJSON in
+    `g.area["outline"]`, which the answer echoes so a client can draw it).
 
     Args:
         db (psycopg2.extensions.connection): Open database connection.
@@ -563,6 +592,15 @@ def calculate_area_size(db) -> float:
         psycopg2.Error: If the SQL execution fails.
     """
     cursor = db.cursor()
+    if g.area["type"] in area_kinds.NEW_KINDS:
+        query = sql.SQL(
+            "WITH outline AS MATERIALIZED (SELECT ({measured}) AS measured, ({searched}) AS searched)"
+            " SELECT ST_Area(ST_Segmentize(measured, 1)::geography), encode(ST_AsEWKB(searched), 'hex'),"
+            " ST_AsGeoJSON(searched, 6) FROM outline"
+        ).format(measured=area_kinds.outline_sql(g.area), searched=area_kinds.outline_sql(g.area, for_search=True))
+        cursor.execute(query)
+        size, g.area["search_area_hex"], g.area["outline"] = cursor.fetchone()
+        return size
     if g.area["type"] == "area":
         # the outline as given, not the simplified one the search uses
         # made valid first: a bow-tie or a self-touching ring has areas that cancel (or a

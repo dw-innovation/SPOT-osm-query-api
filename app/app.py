@@ -28,6 +28,7 @@ from lib.utils import (
     check_area_resolved,
 )
 from lib.database import initialize_connection_pool, get_db, close_db
+from lib import area_kinds
 from lib.imr_schema import check_draft, check_resolved, error_message
 import lib.constructor as constructor
 from lib.edge_distance import default_widths
@@ -209,6 +210,17 @@ def database_unreachable(error) -> bool:
         error, QueryCanceledError)
 
 
+def area_too_large_fields(error) -> dict:
+    """What a 422 `areaExceedsLimit` after counting adds (CAP-c3): the reason in words (`detail`),
+    the objects counted per node (`counts`, each cut at AREA_COUNT_LIMIT + 1) and the area's size
+    (`areaKm2`). The message stays "areaExceedsLimit", the key clients know."""
+    reason = error.args[0] if error.args else None
+    if not isinstance(reason, area_kinds.AreaTooLarge):
+        return {}
+    return {"detail": reason.detail, "counts": reason.counts,
+            **({"areaKm2": round(reason.area_km2, 1)} if reason.area_km2 is not None else {})}
+
+
 def database_error(timing=None, error=None):
     """A database failure as a JSON answer that says what kind it is and nothing more: the text of
     a PostgreSQL error holds the SQL, table and column names and sometimes values (QA13). The
@@ -288,7 +300,7 @@ def validate_spot_query_route():
     Validate a spot query JSON payload against the JSON Schema and custom rules.
 
     Expects:
-        JSON body matching the draft form of ./schemas/imr.v1.json (the area may still be a
+        JSON body matching the draft form of ./schemas/imr.v2.json (the area may still be a
         name, or a bbox area without its box) plus extra semantic checks applied by
         `validate_spot_query`.
 
@@ -317,7 +329,7 @@ def get_spot_query_route():
     Build and return the generated PostgreSQL query for a valid spot query.
 
     Process:
-        1) Validate input JSON (the resolved form of schemas/imr.v1.json + custom checks).
+        1) Validate input JSON (the resolved form of schemas/imr.v2.json + custom checks).
         2) Clean the spot query.
         3) Set/derive the search area in Flask `g`.
         4) Construct the SQL using `constructor.construct_query_from_graph`.
@@ -355,7 +367,7 @@ def get_spot_query_route():
     try:
         cleaned_spot_query = clean_spot_query(data)
         set_area(cleaned_spot_query)
-        check_area_surface(db)
+        check_area_surface(db, cleaned_spot_query)
         query = constructor.construct_query_from_graph(cleaned_spot_query)
 
         return query.as_string(cursor)
@@ -365,6 +377,7 @@ def get_spot_query_route():
             "status": "error",
             "errorType": "areaInvalid",
             "message": str(e),
+            **area_too_large_fields(e),
         }
 
         return jsonify(response), 422
@@ -387,7 +400,7 @@ def run_spot_query_route():
     Execute a validated spot query and return results as GeoJSON along with metadata.
 
     Process:
-        1) Validate input JSON (the resolved form of schemas/imr.v1.json + custom checks).
+        1) Validate input JSON (the resolved form of schemas/imr.v2.json + custom checks).
         2) Clean query, set area, and verify area surface (via `check_area_surface`).
         3) Construct the SQL from the graph (`constructor.construct_plan`: temporary tables and a query).
         4) Apply statement timeout from TIMEOUT env var and execute the query.
@@ -433,7 +446,8 @@ def run_spot_query_route():
         cleaned_spot_query = clean_spot_query(data)
         set_area(cleaned_spot_query)
         timer.add_checkpoint("area_setting")
-        check_area_surface(db)
+        check_area_surface(db, cleaned_spot_query)
+        timer.add_checkpoint("area_check")
 
         use_temp = temp_tables_enabled(db)
         plain_source = copy.deepcopy(cleaned_spot_query) if use_temp else None
@@ -543,6 +557,7 @@ def run_spot_query_route():
             "status": "error",
             "errorType": "areaInvalid",
             "message": str(e),
+            **area_too_large_fields(e),
             "timing": timer.get_all_checkpoints(),
         }
 
