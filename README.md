@@ -200,7 +200,8 @@ Every answer is JSON. A failure has `{"status": "error", "errorType", "message"}
 | 504 | `queryTimeout` | The query ran longer than `TIMEOUT` ms (a 408 before Lodestar). |
 | 400, 404, 405, 415 | `badRequest`, `notFound`, `methodNotAllowed`, `unsupportedMediaType` | A body that is not valid JSON (400), an unknown route, a wrong method, a body whose `Content-Type` is not `application/json` (415). |
 | 401 | `unauthenticated` | No valid service token (missing, expired, wrong signature or scope). `/health` needs none. |
-| 500 | `databaseError` | The database failed; the answer says no more (the text of a PostgreSQL error holds SQL and names, QA13), the error is logged. |
+| 503 | `databaseUnavailable` | The database cannot be reached or went away (a refused connection, a pool with no live connection); try again shortly. A dead pooled connection is replaced and the replacement is checked first. It was a 500, which looked like a bug of this API. |
+| 500 | `databaseError` | The database refused a query; the answer says no more (the text of a PostgreSQL error holds SQL and names, QA13), the error is logged. |
 | 500 | `internalError` | A bug: the traceback is logged, the answer says no more. |
 
 ### Tests

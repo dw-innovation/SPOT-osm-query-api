@@ -1,4 +1,5 @@
 import os
+import sys
 import threading
 import time
 from datetime import datetime
@@ -9,6 +10,7 @@ from werkzeug.exceptions import HTTPException
 import psycopg2
 from psycopg2 import DatabaseError, ProgrammingError, InterfaceError, OperationalError
 from psycopg2.extensions import QueryCanceledError
+from psycopg2.pool import PoolError
 from lib.ctes.construct_search_area import (
     AreaInvalidError,
 )
@@ -197,19 +199,41 @@ def internal_error(error):
     )
 
 
-def database_error(timing=None):
-    """A database failure as a JSON 500 that says what kind it is and nothing more: the text of
+def database_unreachable(error) -> bool:
+    """Whether the database could not be reached or went away (a connection error, a pool that
+    cannot give a connection), as opposed to a query it refused. The first is the service being
+    unavailable (503), the second a bug or a bad query of ours (500)."""
+    return isinstance(error, (OperationalError, InterfaceError, PoolError)) and not isinstance(
+        error, QueryCanceledError)
+
+
+def database_error(timing=None, error=None):
+    """A database failure as a JSON answer that says what kind it is and nothing more: the text of
     a PostgreSQL error holds the SQL, table and column names and sometimes values (QA13). The
-    error and its traceback are in the log."""
+    error and its traceback are in the log. A database that cannot be reached is a 503
+    `databaseUnavailable` (it was a 500, which looked like a bug of this API); a query it
+    refused is a 500 `databaseError`."""
     app.logger.exception("Database error on %s", request.path)
+    unreachable = database_unreachable(error or sys.exc_info()[1])
     body = {
         "status": "error",
-        "errorType": "databaseError",
-        "message": "databaseError: the database failed on this request; the error is logged",
+        "errorType": "databaseUnavailable" if unreachable else "databaseError",
+        "message": ("databaseUnavailable: the database does not answer; try again shortly"
+                    if unreachable else
+                    "databaseError: the database failed on this request; the error is logged"),
     }
     if timing is not None:
         body["timing"] = timing
-    return jsonify(body), 500
+    return jsonify(body), 503 if unreachable else 500
+
+
+@app.errorhandler(OperationalError)
+@app.errorhandler(InterfaceError)
+@app.errorhandler(PoolError)
+def database_unreachable_handler(error):
+    """A connection that cannot be made outside a route's own handler (the pool's start, a
+    connection taken before the query)."""
+    return database_error(error=error)
 
 
 @app.route("/health", methods=["GET"])

@@ -85,10 +85,16 @@ def get_db():
         psycopg2.extensions.connection: A connection object from the pool.
     """
     if "db" not in g:
-        connection = db_pool.getconn()
-        if not _alive(connection):
-            db_pool.putconn(connection, close=True)
+        # A dead pooled connection is replaced and the replacement is checked too: the pool can
+        # hold several dead ones after a restart, and a database that is down must fail here, as
+        # an OperationalError the route answers with a 503, not on the first query of a search.
+        for attempt in range(3):
             connection = db_pool.getconn()
+            if _alive(connection):
+                break
+            db_pool.putconn(connection, close=True)
+            if attempt == 2:
+                raise psycopg2.OperationalError("the database does not answer")
         g.db = connection
     return g.db
 
