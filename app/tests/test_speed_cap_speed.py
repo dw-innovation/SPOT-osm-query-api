@@ -161,7 +161,7 @@ def test_db_the_migration_runs_twice_and_auto_notices_it(db_client, indexed, mon
         cursor.execute(DATA.read_text())   # idempotent
         cursor.execute("SELECT count(*) FROM pg_indexes WHERE tablename = 'planet' AND "
                        "(indexname LIKE 'planet_trgm_%' OR indexname = 'planet_tag_tokens_gin')")
-        assert cursor.fetchone()[0] == 8
+        assert cursor.fetchone()[0] == 9      # the token index, seven trigram indexes on keys, the names index
     import app as app_module
 
     monkeypatch.setenv("TAG_TOKENS", "auto")

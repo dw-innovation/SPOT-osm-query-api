@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _remembered = {"until": 0.0, "value": False, "warned": False}
 _temp = {"until": 0.0, "value": True}
+_names = {"until": 0.0, "value": False}
 
 
 def setting(name: str, default: str) -> str:
@@ -83,8 +84,8 @@ def remember_temp(value: bool) -> None:
 TOKEN_INDEXES_SQL = sql.SQL(
     """
     WITH fn AS (
-        SELECT 'spot_tag_tokens ' || md5(prosrc) AS stamp FROM pg_proc
-        WHERE proname = 'spot_tag_tokens' AND pronargs = 1 AND pronamespace = 'public'::regnamespace LIMIT 1
+        SELECT {function} || ' ' || md5(prosrc) AS stamp FROM pg_proc
+        WHERE proname = {function} AND pronargs = 1 AND pronamespace = 'public'::regnamespace LIMIT 1
     ),
     tables AS (
         SELECT c.oid FROM pg_class c WHERE c.oid = {view}::regclass AND c.relkind IN ('r', 'p')
@@ -96,11 +97,11 @@ TOKEN_INDEXES_SQL = sql.SQL(
     )
     SELECT COALESCE(bool_and(EXISTS (
                SELECT 1 FROM pg_index i
-               WHERE i.indrelid = t.oid AND i.indisvalid AND pg_get_indexdef(i.indexrelid) LIKE '%spot_tag_tokens%'
+               WHERE i.indrelid = t.oid AND i.indisvalid AND pg_get_indexdef(i.indexrelid) LIKE {pattern}
            )), FALSE),
            COALESCE(bool_and(EXISTS (
                SELECT 1 FROM pg_index i
-               WHERE i.indrelid = t.oid AND i.indisvalid AND pg_get_indexdef(i.indexrelid) LIKE '%spot_tag_tokens%'
+               WHERE i.indrelid = t.oid AND i.indisvalid AND pg_get_indexdef(i.indexrelid) LIKE {pattern}
                  AND obj_description(i.indexrelid, 'pg_class') = (SELECT stamp FROM fn)
            )), FALSE)
     FROM tables t(oid)
@@ -125,7 +126,9 @@ def tag_tokens_ready(connection=None) -> bool:
             from .database import get_db
             connection = get_db()
         with connection.cursor() as cursor:
-            cursor.execute(TOKEN_INDEXES_SQL.format(view=sql.Literal(os.getenv("TABLE_VIEW"))))
+            cursor.execute(TOKEN_INDEXES_SQL.format(
+                view=sql.Literal(os.getenv("TABLE_VIEW")), function=sql.Literal("spot_tag_tokens"),
+                pattern=sql.Literal("%spot_tag_tokens%")))
             has_index, current = (bool(v) for v in cursor.fetchone())
         connection.rollback()
         value = has_index and current
@@ -149,9 +152,49 @@ def tag_tokens_ready(connection=None) -> bool:
     return value
 
 
+def name_index_ready(connection=None) -> bool:
+    """True when a name test may read `spot_name_text(tags)` (CAP-c5): `NAME_MATCH=wide` says yes, `plain`
+    no, `auto` (the default) yes when every table the view reads has the trigram index on that function
+    and it carries the stamp of the function's current source (`sql/speed.sql`); checked in the database
+    and remembered for `SPEED_CHECK_SECONDS`, like the token index. A database without it: the name test
+    reads the key `name` alone (no scan of every row's other names)."""
+    mode = setting("NAME_MATCH", "auto")
+    if mode in ("plain", "off", "false", "0", "no"):
+        return False
+    if mode in ("wide", "on", "true", "1", "yes"):
+        return True
+    now = time.monotonic()
+    with _lock:
+        if now < _names["until"]:
+            return _names["value"]
+    value = False
+    try:
+        if connection is None:
+            from .database import get_db
+            connection = get_db()
+        with connection.cursor() as cursor:
+            cursor.execute(TOKEN_INDEXES_SQL.format(
+                view=sql.Literal(os.getenv("TABLE_VIEW")), function=sql.Literal("spot_name_text"),
+                pattern=sql.Literal("%spot_name_text%")))
+            has_index, current = (bool(v) for v in cursor.fetchone())
+        connection.rollback()
+        value = has_index and current
+    except Exception:
+        try:
+            connection.rollback()
+        except Exception:
+            pass
+        return False
+    with _lock:
+        _names["until"] = now + float(os.getenv("SPEED_CHECK_SECONDS", "30"))
+        _names["value"] = value
+    return value
+
+
 def forget() -> None:
     """Forget the remembered checks (tests, and a migration run while the service is up)."""
     with _lock:
         _remembered["until"] = 0.0
         _remembered["warned"] = False
         _temp["until"] = 0.0
+        _names["until"] = 0.0

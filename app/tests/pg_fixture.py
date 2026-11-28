@@ -101,6 +101,17 @@ FEATURES = [
      "POINT(7.0045 50.0070)"),
     ("node", 903, {"amenity": "restaurant", "cuisine": "pizza", "name": "Cafe Rhein"},
      "POINT(7.0050 50.0072)"),
+    # museums for the name test (CAP-c5): a name in Cyrillic with a German and an English name, an
+    # umlaut, a digraph, another name in "alt_name"
+    ("node", 951, {"tourism": "museum", "name": "Музеј на Охрид", "name:de": "Ohrid Museum",
+                   "name:en": "Ohrid Museum"}, "POINT(7.0060 50.0075)"),
+    ("node", 952, {"tourism": "museum", "name": "Kennedybrücke Museum"}, "POINT(7.0062 50.0075)"),
+    ("node", 953, {"tourism": "museum", "name": "Museum am Fluss", "alt_name": "Kennedy Bridge Museum"},
+     "POINT(7.0064 50.0075)"),
+    ("node", 954, {"tourism": "museum", "name": "Münchener Straße Museum"}, "POINT(7.0066 50.0075)"),
+    ("node", 955, {"tourism": "museum", "name": "Altes Museum"}, "POINT(7.0068 50.0075)"),
+    ("node", 956, {"tourism": "museum", "name": "Haus der Musik", "brand": "Altes Haus"},
+     "POINT(7.0070 50.0075)"),
 ]
 
 

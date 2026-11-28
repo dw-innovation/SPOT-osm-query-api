@@ -1,8 +1,9 @@
+import os
 import re
 from psycopg2 import sql
 
 from ..utils import LENGTH_KEYS, filter_value, is_any
-from ..speed import tag_tokens_ready
+from ..speed import name_index_ready, tag_tokens_ready
 from .construct_search_area import construct_search_area_filter
 
 def construct_cte_where_clause(filters):
@@ -69,33 +70,106 @@ def sanitize_for_regex(value):
     return value
 
 
+# The keys a name test reads besides "name" (CAP-c5): other names of the same place, in the tags where
+# OSM keeps them, and every "name:<language>" (name:de, name:en, name:mk ...), so a place whose "name" is
+# in Cyrillic is found by its German or English name, and a bridge by its other name. They are read from
+# `spot_name_text(tags)` (sql/speed.sql, one trigram index) and only for the key "name": "brand" and the
+# street keep their own key.
+NAME_KEY = "name"
+
+
+def name_match_wide():
+    """`NAME_MATCH` (default `auto`): `plain` tests the key alone and takes the value as written, as
+    before CAP-c5; otherwise a "*" at the end or start of the value and the German spellings count
+    (`wide` also always reads the other name keys, `auto` only when the database has the index)."""
+    return os.getenv("NAME_MATCH", "auto").strip().lower() not in ("plain", "off", "false", "0", "no")
+
+
+def split_wildcards(value):
+    """(mode, text) of a text value: "Ma*" starts with Ma, "*bahnhof" ends with bahnhof, "*Ma*" and
+    "Ma" contain it. Only a "*" at the very start or end counts (a "*" inside a value is ignored like
+    any mark); a value with nothing but marks is looked for as written, "*" included."""
+    text = str(value).strip()
+    core = text.strip("*").strip()
+    if not sanitize_for_regex(core):
+        return "contains", text
+    starts, ends = text.endswith("*"), text.startswith("*")
+    if starts and not ends:
+        return "starts", core
+    if ends and not starts:
+        return "ends", core
+    return "contains", core
+
+
+# German spellings that are one name: ä/ae, ö/oe, ü/ue, ß/ss ("Muenchen", "Strasse", "Kennedybruecke").
+_UMLAUTS = (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"))
+
+
+def spelling_variants(text):
+    """The cleaned, lower-case text as written and in the two German spellings (umlauts as letters,
+    umlauts as digraphs), without duplicates; the written one first."""
+    lowered = text.lower()
+    letters, digraphs = lowered, lowered
+    for umlaut, pair in _UMLAUTS:
+        letters = letters.replace(pair, umlaut)
+        digraphs = digraphs.replace(umlaut, pair)
+    return list(dict.fromkeys([lowered, letters, digraphs]))
+
+
+def _cleaned_sql(expression):
+    return sql.SQL("lower(regexp_replace({expression}, {ignored}, '', 'g'))").format(
+        expression=expression, ignored=sql.Literal(IGNORED_IN_NAMES_SQL))
+
+
 def contains_text_sql(key, value):
     """The tag contains the value, in any case, ignoring what is not a letter or digit.
 
     A plain substring test (`strpos`), so the value is never read as a regular expression. A
     value with no letter or digit at all ("&") is looked for as written, in any case, instead
     of becoming an empty pattern that every tag contains.
+
+    CAP-c5 (`NAME_MATCH`, `auto` by default): a "*" at the end of the value ("Ma*") means "starts with",
+    at the start ("*bahnhof") "ends with"; the German spellings (ae/ä, oe/ö, ue/ü, ss/ß) are one
+    name; and a test on "name" also reads, when the database has the index of sql/speed.sql, `alt_name`, `official_name`, `short_name`, `old_name`,
+    `int_name`, `loc_name` and every `name:*`.
     """
     text = str(value)
     as_written = sql.SQL("COALESCE(strpos(lower(tags->>{key}), lower({value})) > 0, FALSE)").format(
         key=sql.Literal(key), value=sql.Literal(text)
     )
-    if not sanitize_for_regex(text):
+    wide = name_match_wide()
+    mode, core = split_wildcards(text) if wide else ("contains", text)
+    cleaned_core = sanitize_for_regex(core)
+    if not cleaned_core:
         return as_written
     # both sides cleaned by the same SQL class, so a letter PostgreSQL and Python classify
     # differently (a combining mark) is dropped or kept on both; a value PostgreSQL cleans to
     # nothing ("½", which Python counts as a digit) is looked for as written, never as ''
-    cleaned = sql.SQL("lower(regexp_replace({value}, {ignored}, '', 'g'))").format(
-        value=sql.Literal(text), ignored=sql.Literal(IGNORED_IN_NAMES_SQL)
-    )
+    cleaned = _cleaned_sql(sql.Literal(core))
     # LIKE on the cleaned text, not strpos: the same test (the cleaned value holds letters and digits
     # only, so no "%" or "_" in it is a wildcard), and the form a pg_trgm index on the same
     # expression answers (sql/speed.sql of the import repository). A missing tag gives NULL, which a
     # WHERE reads as "no", so there is no COALESCE: it would hide the expression from the index.
-    return sql.SQL(
-        "(CASE WHEN {cleaned} = '' THEN {as_written} ELSE"
-        " lower(regexp_replace(tags->>{key}, {ignored}, '', 'g')) LIKE '%' || {cleaned} || '%' END)"
-    ).format(cleaned=cleaned, as_written=as_written, key=sql.Literal(key), ignored=sql.Literal(IGNORED_IN_NAMES_SQL))
+    if not wide:
+        return sql.SQL(
+            "(CASE WHEN {cleaned} = '' THEN {as_written} ELSE"
+            " {tag} LIKE '%' || {cleaned} || '%' END)"
+        ).format(cleaned=cleaned, as_written=as_written,
+                 tag=_cleaned_sql(sql.SQL("tags->>{}").format(sql.Literal(key))))
+    spellings = spelling_variants(cleaned_core)
+    all_names = key == NAME_KEY and name_index_ready()
+    if all_names:
+        # "|alt|name|name:de|" (spot_name_text): a "|" stands for the start and the end of a name
+        tag = sql.SQL("spot_name_text(tags)")
+        patterns = {"contains": "%{}%", "starts": "%|{}%", "ends": "%{}|%"}
+    else:
+        tag = _cleaned_sql(sql.SQL("tags->>{}").format(sql.Literal(key)))
+        patterns = {"contains": "%{}%", "starts": "{}%", "ends": "%{}"}
+    tests = [sql.SQL("{tag} LIKE {pattern}").format(tag=tag, pattern=sql.Literal(patterns[mode].format(variant)))
+             for variant in spellings]
+    # a value PostgreSQL cleans to nothing ("½") is looked for as written, as before
+    return sql.SQL("(CASE WHEN {cleaned} = '' THEN {as_written} ELSE ({tests}) END)").format(
+        cleaned=cleaned, as_written=as_written, tests=sql.SQL(" OR ").join(tests))
 
 
 # A number as a tag may hold it: a sign, digits with "," and "." marks ("1,000", "1.000,5", "-2,5"), or
