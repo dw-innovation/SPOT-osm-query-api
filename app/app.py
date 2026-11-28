@@ -449,15 +449,23 @@ def run_spot_query_route():
             # the temporary tables of the related nodes, then the query, in one transaction that
             # shares one time limit: each statement gets what is left of it
             deadline = time.monotonic() + timeout / 1000
+            in_setup = True
             try:
-                for statement in [*setup, query]:
+                for index, statement in enumerate([*setup, query]):
+                    in_setup = index < len(setup)
                     if timeout > 0:   # TIMEOUT=0 is PostgreSQL's "no limit", not a limit of 1 ms
                         remaining = max(1, int((deadline - time.monotonic()) * 1000))
                         cursor.execute(f"SET LOCAL statement_timeout = {remaining}")
                     cursor.execute(statement)
-            except (psycopg2.errors.InsufficientPrivilege, psycopg2.errors.ReadOnlySqlTransaction):
+            except (psycopg2.errors.InsufficientPrivilege, psycopg2.errors.ReadOnlySqlTransaction) as refused:
                 # a read replica or a role without TEMP that the check did not see: once, the single
-                # query, and the check remembers it (never a 500 for a search the database can answer)
+                # query, and the check remembers it (never a 500 for a search the database can answer).
+                # Only a refused CREATE TEMP TABLE: a search refused for another reason (a role
+                # without SELECT on the view) is the database's error, not a reason to turn the
+                # temporary tables off (M8 review).
+                if not in_setup or (isinstance(refused, psycopg2.errors.InsufficientPrivilege)
+                                    and "temporary" not in str(refused).lower()):
+                    raise
                 db.rollback()
                 remember_temp(False)
                 print("CREATE TEMP TABLE was refused: running the search as one query")

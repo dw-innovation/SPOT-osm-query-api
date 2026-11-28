@@ -211,6 +211,47 @@ def test_db_the_fallback_runs_the_same_search_once(db_client, no_temp_role, monk
     assert body.status_code == 200 and plans == [True, False]       # tried once, then the single query
 
 
+@pytest.fixture
+def no_select_role(test_database, monkeypatch):
+    """A role that may make temporary tables but may not read `planet` (M8 review)."""
+    from tests import pg_fixture
+
+    if pg_fixture.loaded_db():
+        pytest.skip("this test changes the database's privileges: not on a loaded database")
+    name = f"noSelect_{uuid.uuid4().hex[:6]}"
+    admin = connect(test_database)
+    cursor = admin.cursor()
+    cursor.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD 'x'").format(sql.Identifier(name)))
+    cursor.execute(sql.SQL("GRANT CONNECT, TEMP ON DATABASE {} TO {}").format(sql.Identifier(test_database["name"]), sql.Identifier(name)))
+    if database.db_pool is not None:
+        database.db_pool.closeall()
+        database.db_pool = None
+    database.initialize_connection_pool({**test_database, "user": name, "password": "x"})
+    speed.forget()
+    yield name
+    database.db_pool.closeall()
+    database.db_pool = None
+    database.initialize_connection_pool(test_database)
+    cursor.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM {}").format(sql.Identifier(test_database["name"]), sql.Identifier(name)))
+    cursor.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
+    admin.close()
+    speed.forget()
+
+
+def test_db_a_search_refused_for_another_privilege_is_no_reason_to_drop_the_temporary_tables(db_client, no_select_role, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setenv("TEMP_TABLES", "on")
+    monkeypatch.setattr(app_module, "temp_tables_enabled", lambda connection=None: True)
+    plans, remembered = [], []
+    original = app_module.constructor.construct_plan
+    monkeypatch.setattr(app_module.constructor, "construct_plan",
+                        lambda q, temp_tables=False: plans.append(temp_tables) or original(q, temp_tables=temp_tables))
+    monkeypatch.setattr(app_module, "remember_temp", lambda value: remembered.append(value))
+    body = run(db_client, [CAFE, PHARMACY], DISTANCE)
+    assert body.status_code >= 500 and plans == [True] and remembered == []   # the database's error, once
+
+
 # --- 8. old against new --------------------------------------------------------------------------
 
 IGNORED = None
