@@ -112,6 +112,14 @@ FEATURES = [
     ("node", 955, {"tourism": "museum", "name": "Altes Museum"}, "POINT(7.0068 50.0075)"),
     ("node", 956, {"tourism": "museum", "name": "Haus der Musik", "brand": "Altes Haus"},
      "POINT(7.0070 50.0075)"),
+    # kiosks with opening hours (CAP-c4): all week, Monday to Saturday with a lunch break, past midnight on
+    # Fridays, closed on Sundays by a later rule, a comment, and none
+    ("node", 971, {"shop": "kiosk", "opening_hours": "24/7"}, "POINT(7.0100 50.0020)"),
+    ("node", 972, {"shop": "kiosk", "opening_hours": "Mo-Sa 08:00-12:00,14:00-18:00"}, "POINT(7.0102 50.0020)"),
+    ("node", 973, {"shop": "kiosk", "opening_hours": "Fr,Sa 22:00-02:00"}, "POINT(7.0104 50.0020)"),
+    ("node", 974, {"shop": "kiosk", "opening_hours": "Mo-Su 06:00-22:00; Su,PH off"}, "POINT(7.0106 50.0020)"),
+    ("node", 975, {"shop": "kiosk", "opening_hours": "\"nach Vereinbarung\""}, "POINT(7.0108 50.0020)"),
+    ("node", 976, {"shop": "kiosk"}, "POINT(7.0110 50.0020)"),
 ]
 
 

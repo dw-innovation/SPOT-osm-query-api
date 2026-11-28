@@ -28,6 +28,7 @@ from lib.utils import (
     check_area_resolved,
 )
 from lib.database import initialize_connection_pool, get_db, close_db
+from lib.opening_hours import ensure_function as ensure_opening_hours
 from lib import area_kinds
 from lib.imr_schema import check_draft, check_resolved, error_message
 import lib.constructor as constructor
@@ -368,6 +369,7 @@ def get_spot_query_route():
         cleaned_spot_query = clean_spot_query(data)
         set_area(cleaned_spot_query)
         check_area_surface(db, cleaned_spot_query)
+        ensure_opening_hours(db, cleaned_spot_query)
         query = constructor.construct_query_from_graph(cleaned_spot_query)
 
         return query.as_string(cursor)
@@ -449,6 +451,7 @@ def run_spot_query_route():
         counted = check_area_surface(db, cleaned_spot_query)
         timer.add_checkpoint("area_check")
 
+        ensure_opening_hours(db, cleaned_spot_query)
         use_temp = temp_tables_enabled(db)
         plain_source = copy.deepcopy(cleaned_spot_query) if use_temp else None
         setup, query = constructor.construct_plan(cleaned_spot_query, temp_tables=use_temp)

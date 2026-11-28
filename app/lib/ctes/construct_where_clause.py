@@ -4,6 +4,7 @@ from psycopg2 import sql
 
 from ..utils import LENGTH_KEYS, filter_value, is_any
 from ..speed import name_index_ready, tag_tokens_ready
+from ..opening_hours import KEY as OPENING_HOURS_KEY, open_at_sql, parse_need
 from .construct_search_area import construct_search_area_filter
 
 def construct_cte_where_clause(filters):
@@ -310,6 +311,8 @@ def construct_filter(filter, tokens=False):
         - Translates `***any***` (in any case) to `tags ? key` (tag presence), before any conversion.
         - "=" on any other key compares in any case and matches one value of a ";" list
           (`equal_value_sql`; with `tokens` from the token index, see `construct_cte_where_clause`).
+        - `opening_hours` with a need ("open now", "open Sunday 14:30", `lib/opening_hours.py`) is read by the
+          SQL function `spot_open_at`; any other value is the equality below.
         - A length key (height, width, length) with "=" or "~" compares the tag's value in
           metres (`length_tag_sql`) with the value in metres, within a millimetre.
         - "<" and ">" compare the tag in metres for a length key, as a plain number
@@ -334,6 +337,12 @@ def construct_filter(filter, tokens=False):
 
     if is_any(value):
         return sql.SQL("tags ? {key}").format(key=sql.Literal(key))
+
+    if key == OPENING_HOURS_KEY and operator in ("=", "~"):
+        # "open now", "open Sunday 14:30" (CAP-c4): read by spot_open_at; any other value stays an equality
+        need = parse_need(value)
+        if need is not None:
+            return open_at_sql(need)
 
     if key in LENGTH_KEYS and operator in ("=", "~"):
         # a length equals the value in metres, whatever unit the tag uses: "=" used to compare
