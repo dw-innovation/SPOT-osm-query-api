@@ -3,6 +3,13 @@ import os
 from flask import g
 from .construct_where_clause import construct_cte_where_clause
 from ..edge_distance import distance_to_edge, edge_margin_sql
+from ..speed import setting
+
+
+def relation_members_only_relation() -> bool:
+    """`RELATION_MEMBERS=relation`: a way that is a member of a relation matching the same filters is left
+    out, the relation stays (CAP-routes). Default `both`: every object that matches is a result, as before."""
+    return setting("RELATION_MEMBERS", "both") == "relation"
 
 
 def construct_nwr_cte(node):
@@ -41,6 +48,18 @@ def construct_nwr_query(node):
     set_id = node.get("id", 0)
     set_name = node.get("name", "name")
     filters = construct_cte_where_clause(node.get("filters", []))
+    table_view = sql.Identifier(os.getenv("TABLE_VIEW"))
+    if relation_members_only_relation():
+        # `planet_members` is the loader's table of relation members (outside the contract). Inside the
+        # subquery the unqualified names of the filters are the relation's; the way is the outer row.
+        filters = sql.SQL(
+            """({filters}) AND NOT (primitive_type = 'way' AND EXISTS (
+                SELECT 1 FROM planet_members spot_pm
+                JOIN {table_view} spot_rel
+                  ON spot_rel.primitive_type = 'relation' AND spot_rel.node_id = spot_pm.relation_id
+                WHERE spot_pm.member_type = 'way' AND spot_pm.member_id = {table_view}.node_id
+                  AND ({filters})))"""
+        ).format(filters=filters, table_view=table_view)
 
     query = sql.SQL(
         """
@@ -61,7 +80,7 @@ def construct_nwr_query(node):
         set_id=sql.Literal(str(set_id)),
         utm=sql.Literal(g.utm),
         set_name=sql.Literal(set_name),
-        table_view=sql.Identifier(os.getenv("TABLE_VIEW")),
+        table_view=table_view,
         filters=filters,
         edge_margin=(sql.SQL(",\n            {} AS edge_margin").format(edge_margin_sql())
                      if distance_to_edge() else sql.SQL("")),
