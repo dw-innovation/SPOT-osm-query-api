@@ -1,3 +1,4 @@
+import copy
 import os
 import sys
 import threading
@@ -8,6 +9,7 @@ from flask_cors import CORS
 from jsonschema import exceptions
 from werkzeug.exceptions import HTTPException
 import psycopg2
+import psycopg2.errors
 from psycopg2 import DatabaseError, ProgrammingError, InterfaceError, OperationalError
 from psycopg2.extensions import QueryCanceledError
 from psycopg2.pool import PoolError
@@ -29,7 +31,7 @@ from lib.database import initialize_connection_pool, get_db, close_db
 from lib.imr_schema import check_draft, check_resolved, error_message
 import lib.constructor as constructor
 from lib.edge_distance import default_widths
-from lib.speed import temp_tables_enabled
+from lib.speed import remember_temp, temp_tables_enabled
 from lib.construct_relations import get_max_nodes_per_set
 from collections import Counter
 from lib.timer import Timer
@@ -433,7 +435,9 @@ def run_spot_query_route():
         timer.add_checkpoint("area_setting")
         check_area_surface(db)
 
-        setup, query = constructor.construct_plan(cleaned_spot_query, temp_tables=temp_tables_enabled())
+        use_temp = temp_tables_enabled(db)
+        plain_source = copy.deepcopy(cleaned_spot_query) if use_temp else None
+        setup, query = constructor.construct_plan(cleaned_spot_query, temp_tables=use_temp)
 
         timer.add_checkpoint("query_construction")
 
@@ -445,11 +449,20 @@ def run_spot_query_route():
             # the temporary tables of the related nodes, then the query, in one transaction that
             # shares one time limit: each statement gets what is left of it
             deadline = time.monotonic() + timeout / 1000
-            for statement in [*setup, query]:
-                if timeout > 0:   # TIMEOUT=0 is PostgreSQL's "no limit", not a limit of 1 ms
-                    remaining = max(1, int((deadline - time.monotonic()) * 1000))
-                    cursor.execute(f"SET LOCAL statement_timeout = {remaining}")
-                cursor.execute(statement)
+            try:
+                for statement in [*setup, query]:
+                    if timeout > 0:   # TIMEOUT=0 is PostgreSQL's "no limit", not a limit of 1 ms
+                        remaining = max(1, int((deadline - time.monotonic()) * 1000))
+                        cursor.execute(f"SET LOCAL statement_timeout = {remaining}")
+                    cursor.execute(statement)
+            except (psycopg2.errors.InsufficientPrivilege, psycopg2.errors.ReadOnlySqlTransaction):
+                # a read replica or a role without TEMP that the check did not see: once, the single
+                # query, and the check remembers it (never a 500 for a search the database can answer)
+                db.rollback()
+                remember_temp(False)
+                print("CREATE TEMP TABLE was refused: running the search as one query")
+                setup, query = constructor.construct_plan(plain_source, temp_tables=False)
+                cursor.execute(query)
         else:
             cursor.execute(query)
         timer.add_checkpoint("query_execution")
