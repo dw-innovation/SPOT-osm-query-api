@@ -220,3 +220,11 @@ def test_db_the_polygon_is_simplified_once_and_sent_as_a_constant(db_client, mon
     body = run(db_client, [CAFE, PHARMACY], DISTANCE, area=area).get_json()
     assert body["query"].count("ST_SimplifyPreserveTopology") == 0 and "::geometry" in body["query"]
     assert run(db_client, [CAFE], area=area).get_json()["sets"]["stats"] == {"cafe": 1}
+
+
+def test_db_timeout_zero_is_no_limit_with_the_temporary_tables(db_client, monkeypatch):
+    # PostgreSQL reads statement_timeout 0 as "no limit"; the shared deadline must not turn it into 1 ms
+    monkeypatch.setenv("TEMP_TABLES", "on")
+    monkeypatch.setenv("TIMEOUT", "0")
+    answer = run(db_client, [CAFE, PHARMACY], DISTANCE)
+    assert answer.status_code == 200, answer.get_json()

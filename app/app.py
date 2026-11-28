@@ -446,8 +446,9 @@ def run_spot_query_route():
             # shares one time limit: each statement gets what is left of it
             deadline = time.monotonic() + timeout / 1000
             for statement in [*setup, query]:
-                remaining = max(1, int((deadline - time.monotonic()) * 1000))
-                cursor.execute(f"SET LOCAL statement_timeout = {remaining}")
+                if timeout > 0:   # TIMEOUT=0 is PostgreSQL's "no limit", not a limit of 1 ms
+                    remaining = max(1, int((deadline - time.monotonic()) * 1000))
+                    cursor.execute(f"SET LOCAL statement_timeout = {remaining}")
                 cursor.execute(statement)
         else:
             cursor.execute(query)
