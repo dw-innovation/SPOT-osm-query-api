@@ -3,7 +3,7 @@ import re
 from psycopg2 import sql
 
 from ..utils import LENGTH_KEYS, filter_value, is_any
-from ..speed import name_index_ready, tag_tokens_ready
+from ..speed import name_index_ready, ref_index_ready, tag_tokens_ready
 from ..opening_hours import KEY as OPENING_HOURS_KEY, always_open, open_at_sql, parse_need
 from .construct_search_area import construct_search_area_filter
 
@@ -168,6 +168,11 @@ def contains_text_sql(key, value):
         patterns = {"contains": "%{}%", "starts": "{}%", "ends": "%{}"}
     tests = [sql.SQL("{tag} LIKE {pattern}").format(tag=tag, pattern=sql.Literal(patterns[mode].format(variant)))
              for variant in spellings]
+    if key == NAME_KEY and mode == "contains" and any(c.isdigit() for c in cleaned_core) and ref_index_ready():
+        # RL5-ref: a road or line number ("A 555", "L124", "66") is in `ref` (and int_ref, nat_ref, reg_ref,
+        # official_ref), not in the name: a whole item of a ";" list, spaces, hyphens and case ignored
+        # (sql/speed.sql); never part of one ("106" does not find "1067")
+        tests.append(sql.SQL("spot_ref_tokens(tags) @> ARRAY[{cleaned}]").format(cleaned=cleaned))
     # a value PostgreSQL cleans to nothing ("½") is looked for as written, as before
     return sql.SQL("(CASE WHEN {cleaned} = '' THEN {as_written} ELSE ({tests}) END)").format(
         cleaned=cleaned, as_written=as_written, tests=sql.SQL(" OR ").join(tests))

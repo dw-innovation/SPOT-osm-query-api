@@ -32,6 +32,12 @@
 --    '%text%' (contains), '%|text%' (starts with) and '%text|%' (ends with), so a name in Cyrillic is
 --    found by its German or English name without a scan. Without it the query API reads the key `name`
 --    alone (`NAME_MATCH=auto`). Stamped and rebuilt like the token index (5).
+-- 3b. RL5-ref: a GIN index per table on `spot_ref_tokens(tags)`, the numbers of an object (ref, int_ref, nat_ref,
+--    reg_ref, official_ref), each item of a ";" list on its own, cleaned like a name (lower case, letters and
+--    digits only: "L 124", "L124" and "l-124" are all "l124"). The query API's name test ("~" on `name`) with a
+--    value that holds a digit also reads it, as a whole token: `spot_ref_tokens(tags) @> ARRAY['l124']`, so
+--    "the A 555" or "bus line 66" finds the road or the route by its number, and "106" never finds "1067".
+--    NULL for an object without such a key (most of them). Stamped and rebuilt like the token index (5).
 -- 4. The existing GIN indexes on tags (jsonb_ops) stay: they serve `tags ? key` ("has the key").
 --
 -- 5. A stale index is rebuilt, never left. An index on an IMMUTABLE function keeps what the function
@@ -56,6 +62,15 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     FROM jsonb_each_text(tags) AS t(key, value)
     WHERE t.key IN ('name', 'alt_name', 'official_name', 'short_name', 'old_name', 'int_name', 'loc_name')
        OR t.key ~ '^name:[a-z]{2,3}([-_][A-Za-z0-9]+)?$'
+$$;
+
+CREATE OR REPLACE FUNCTION spot_ref_tokens(tags jsonb) RETURNS text[]
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT array_agg(DISTINCT c.token ORDER BY c.token)
+    FROM jsonb_each_text(tags) AS t(key, value),
+         LATERAL regexp_split_to_table(t.value, ';') AS part(item),
+         LATERAL (SELECT lower(regexp_replace(part.item, '[^[:alnum:]]', '', 'g')) AS token) AS c
+    WHERE t.key IN ('ref', 'int_ref', 'nat_ref', 'reg_ref', 'official_ref') AND c.token <> ''
 $$;
 
 CREATE OR REPLACE FUNCTION spot_tag_tokens(tags jsonb) RETURNS text[]
@@ -83,6 +98,10 @@ DECLARE
                                                 WHERE proname = 'spot_name_text' AND pronargs = 1
                                                   AND pronamespace = 'public'::regnamespace LIMIT 1);
     names_index text;
+    refs_stamp text := 'spot_ref_tokens ' || (SELECT md5(prosrc) FROM pg_proc
+                                                WHERE proname = 'spot_ref_tokens' AND pronargs = 1
+                                                  AND pronamespace = 'public'::regnamespace LIMIT 1);
+    refs_index text;
     name_keys text[] := ARRAY['name', 'brand', 'short_name', 'name:en', 'int_name', 'official_name', 'addr:street'];
 BEGIN
     FOREACH tbl IN ARRAY ARRAY['nodes', 'ways', 'relations', 'planet'] LOOP
@@ -113,6 +132,14 @@ BEGIN
             EXECUTE format('REINDEX INDEX public.%I', names_index);
         END IF;
         EXECUTE format('COMMENT ON INDEX public.%I IS %L', names_index, names_stamp);
+        refs_index := tbl || '_ref_tokens_gin';
+        IF to_regclass(format('public.%I', refs_index)) IS NULL THEN
+            EXECUTE format('CREATE INDEX %I ON public.%I USING gin (spot_ref_tokens(tags))', refs_index, tbl);
+        ELSIF obj_description(to_regclass(format('public.%I', refs_index)), 'pg_class') IS DISTINCT FROM refs_stamp THEN
+            RAISE NOTICE '% was built by another version of spot_ref_tokens(): rebuilding it', refs_index;
+            EXECUTE format('REINDEX INDEX public.%I', refs_index);
+        END IF;
+        EXECUTE format('COMMENT ON INDEX public.%I IS %L', refs_index, refs_stamp);
         EXECUTE format('ANALYZE public.%I', tbl);
     END LOOP;
 END

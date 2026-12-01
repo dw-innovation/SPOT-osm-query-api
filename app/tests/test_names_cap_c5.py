@@ -51,6 +51,7 @@ def connect(config):
 def drop_everything(cursor):
     cursor.execute("DROP FUNCTION IF EXISTS spot_name_text(jsonb) CASCADE")
     cursor.execute("DROP FUNCTION IF EXISTS spot_tag_tokens(jsonb) CASCADE")
+    cursor.execute("DROP FUNCTION IF EXISTS spot_ref_tokens(jsonb) CASCADE")
     cursor.execute("DROP INDEX IF EXISTS planet_trgm_name, planet_trgm_brand, planet_trgm_short_name, "
                    "planet_trgm_name_en, planet_trgm_int_name, planet_trgm_official_name, planet_trgm_addr_street")
 

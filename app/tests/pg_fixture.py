@@ -115,6 +115,15 @@ FEATURES = [
     ("node", 955, {"tourism": "museum", "name": "Altes Museum"}, "POINT(7.0068 50.0075)"),
     ("node", 956, {"tourism": "museum", "name": "Haus der Musik", "brand": "Altes Haus"},
      "POINT(7.0070 50.0075)"),
+    # RL5-ref: road and line numbers in "ref" (a ";" list on one road), a route whose name has no number, and a
+    # longer number that must not match a shorter one
+    ("way", 981, {"highway": "motorway", "ref": "A 555"}, "LINESTRING(7.0150 50.0080, 7.0170 50.0080)"),
+    ("way", 982, {"highway": "secondary", "ref": "L 124;L183", "name": "Talweg"},
+     "LINESTRING(7.0150 50.0085, 7.0170 50.0085)"),
+    ("relation", 983, {"type": "route", "route": "bus", "ref": "106", "name": "Linie Nord - Sued"},
+     "MULTILINESTRING((7.0150 50.0090, 7.0170 50.0090))"),
+    ("relation", 984, {"type": "route", "route": "bus", "ref": "1067", "name": "Linie West - Ost"},
+     "MULTILINESTRING((7.0150 50.0095, 7.0170 50.0095))"),
     # kiosks with opening hours (CAP-c4): all week, Monday to Saturday with a lunch break, past midnight on
     # Fridays, closed on Sundays by a later rule, a comment, and none
     ("node", 971, {"shop": "kiosk", "opening_hours": "24/7"}, "POINT(7.0100 50.0020)"),

@@ -30,6 +30,7 @@ _lock = threading.Lock()
 _remembered = {"until": 0.0, "value": False, "warned": False}
 _temp = {"until": 0.0, "value": True}
 _names = {"until": 0.0, "value": False}
+_refs = {"until": 0.0, "value": False}
 
 
 def setting(name: str, default: str) -> str:
@@ -158,6 +159,17 @@ def name_index_ready(connection=None) -> bool:
     and it carries the stamp of the function's current source (`sql/speed.sql`); checked in the database
     and remembered for `SPEED_CHECK_SECONDS`, like the token index. A database without it: the name test
     reads the key `name` alone (no scan of every row's other names)."""
+    return _index_ready("spot_name_text", _names, connection)
+
+
+def ref_index_ready(connection=None) -> bool:
+    """True when a name test may also read `spot_ref_tokens(tags)` (RL5-ref: road and line numbers in `ref`),
+    by the same rules and the same setting `NAME_MATCH` as `name_index_ready`. Without the index (an older
+    `speed.sql`) the numbers are not read: a scan of every row's `ref` would be slow."""
+    return _index_ready("spot_ref_tokens", _refs, connection)
+
+
+def _index_ready(function: str, state: dict, connection=None) -> bool:
     mode = setting("NAME_MATCH", "auto")
     if mode in ("plain", "off", "false", "0", "no"):
         return False
@@ -165,8 +177,8 @@ def name_index_ready(connection=None) -> bool:
         return True
     now = time.monotonic()
     with _lock:
-        if now < _names["until"]:
-            return _names["value"]
+        if now < state["until"]:
+            return state["value"]
     value = False
     try:
         if connection is None:
@@ -174,8 +186,8 @@ def name_index_ready(connection=None) -> bool:
             connection = get_db()
         with connection.cursor() as cursor:
             cursor.execute(TOKEN_INDEXES_SQL.format(
-                view=sql.Literal(os.getenv("TABLE_VIEW")), function=sql.Literal("spot_name_text"),
-                pattern=sql.Literal("%spot_name_text%")))
+                view=sql.Literal(os.getenv("TABLE_VIEW")), function=sql.Literal(function),
+                pattern=sql.Literal(f"%{function}%")))
             has_index, current = (bool(v) for v in cursor.fetchone())
         connection.rollback()
         value = has_index and current
@@ -186,8 +198,8 @@ def name_index_ready(connection=None) -> bool:
             pass
         return False
     with _lock:
-        _names["until"] = now + float(os.getenv("SPEED_CHECK_SECONDS", "30"))
-        _names["value"] = value
+        state["until"] = now + float(os.getenv("SPEED_CHECK_SECONDS", "30"))
+        state["value"] = value
     return value
 
 
@@ -198,3 +210,4 @@ def forget() -> None:
         _remembered["warned"] = False
         _temp["until"] = 0.0
         _names["until"] = 0.0
+        _refs["until"] = 0.0
