@@ -53,8 +53,8 @@ def test_db_each_item_of_a_list_counts(db_client):
 
 
 def test_db_a_line_number_is_a_whole_token_never_a_part(db_client):
-    assert routes(db_client, "106") == {"relation/983"}             # not 984, whose ref is 1067
-    assert routes(db_client, "1067") == {"relation/984"}
+    assert routes(db_client, "106") == {"way/983"}             # not 984, whose ref is 1067
+    assert routes(db_client, "1067") == {"way/984"}
     assert routes(db_client, "10") == set()
     assert roads(db_client, "55") == set()
 
